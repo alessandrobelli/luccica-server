@@ -60,7 +60,7 @@ logging.getLogger("torch.distributed.elastic.multiprocessing.redirects").setLeve
 
 from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, UploadFile  # noqa: E402
 
-from . import aligners, awake, banner, cleanup, connect_window, desktopwindow, envs, gpu_share, langmanage, languages, narrate, paths, pipeline, serverwindow, settings, single, tray, unfinished  # noqa: E402
+from . import aligners, apidoc, awake, banner, cleanup, connect_window, desktopwindow, envs, gpu_share, langmanage, languages, narrate, paths, pipeline, serverwindow, settings, single, tray, unfinished  # noqa: E402
 from .gate import Gate  # noqa: E402
 from .jsonfile import read_json, write_json  # noqa: E402
 from .positions import Positions, valid as valid_position  # noqa: E402
@@ -528,21 +528,25 @@ async def _lifespan(_app):
         desk.stop()
 
 
-app = FastAPI(title="Raccontami sync server", version=VERSION, lifespan=_lifespan)
+app = FastAPI(title="Raccontami sync server", version=VERSION, lifespan=_lifespan,
+              generate_unique_id_function=lambda route: route.name)  # the reference names a route by its function
+OPEN_PATHS = ("/v1/hello", "/")  # no token needed
+apidoc.install(app, OPEN_PATHS)  # the API reference: /openapi.json, the docs site (tools/export_openapi.py)
 # token and size are checked here, before any of a request's body is read (see gate.py)
 MAX_UPLOAD = 4 * 1024 ** 3  # an audiobook; long ones are around 1 GB
 MAX_BODY = 64 * 1024 ** 2  # everything else, the text of a long book included
-app.add_middleware(Gate, token=TOKEN, open_paths=("/v1/hello", "/"), default_limit=MAX_BODY, limits={"/v1/jobs": MAX_UPLOAD})
+app.add_middleware(Gate, token=TOKEN, open_paths=OPEN_PATHS, default_limit=MAX_BODY, limits={"/v1/jobs": MAX_UPLOAD})
 
 
-@app.get("/v1/hello")
+@app.get("/v1/hello", tags=["Connect"], summary="Is this a Raccontami server?", responses=apidoc.answers(apidoc.Hello))
 def hello():
     """No token needed: lets the app's "Search local network" recognize this server.
     Says only that it is a Raccontami server, its name and version."""
     return {"app": "raccontami", "name": NAME, "version": app.version}
 
 
-@app.get("/v1/health", dependencies=[Depends(auth)])
+@app.get("/v1/health", dependencies=[Depends(auth)], tags=["Connect"], summary="Check the token and what the server can do",
+         responses=apidoc.answers(apidoc.Health))
 def health():
     import torch
 
@@ -574,7 +578,9 @@ def _outdated(j: JobState) -> bool:
         return True
 
 
-@app.post("/v1/jobs", dependencies=[Depends(auth)])
+@app.post("/v1/jobs", dependencies=[Depends(auth)], tags=["Sync an audiobook"], summary="Send an audiobook and its text",
+          openapi_extra=apidoc.body(apidoc.SyncUpload, "multipart/form-data"),
+          responses=apidoc.answers(apidoc.Job, {400: "meta does not fit, or the server does not have the language"}))
 def create_job(audio: UploadFile = File(...), meta: str = Form(...)):
     try:
         m = json.loads(meta)
@@ -620,7 +626,9 @@ def create_job(audio: UploadFile = File(...), meta: str = Form(...)):
     return j.view()
 
 
-@app.post("/v1/narrations", dependencies=[Depends(auth)])
+@app.post("/v1/narrations", dependencies=[Depends(auth)], tags=["Narrate a text"], summary="Send a text to narrate",
+          openapi_extra=apidoc.body(apidoc.Narration),
+          responses=apidoc.answers(apidoc.Job, {400: "The body does not fit, or the server has no voice for the language"}))
 def create_narration(body: dict = Body(...)):
     try:
         lang, tokens, paragraphs = body["lang"], body["tokens"], body["paragraphs"]
@@ -685,7 +693,9 @@ def create_narration(body: dict = Body(...)):
     return j.view()
 
 
-@app.get("/v1/jobs/{job_id}/audio", dependencies=[Depends(auth)])
+@app.get("/v1/jobs/{job_id}/audio", dependencies=[Depends(auth)], tags=["Narrate a text"], summary="Download the narration, or a part of it",
+         responses=apidoc.answers({"type": "string", "format": "binary"}, {404: "Unknown narration, or no such part",
+                                                                         409: "The narration is not done yet"}, media="audio/mp4"))
 def job_audio(job_id: str, part: int = 0):
     from fastapi.responses import FileResponse
 
@@ -704,7 +714,8 @@ def job_audio(job_id: str, part: int = 0):
     return FileResponse(j.dir / "audio.m4a", media_type="audio/mp4", filename="audio.m4a")
 
 
-@app.delete("/v1/jobs/{job_id}", dependencies=[Depends(auth)])
+@app.delete("/v1/jobs/{job_id}", dependencies=[Depends(auth)], tags=["Jobs"], summary="Delete a job",
+            responses=apidoc.answers(apidoc.Deleted, {404: "Unknown job", 409: "A sync that is running ends by itself"}))
 def delete_job(job_id: str):
     """Deletes a narration (a running one stops within seconds), or a sync the server is not working
     on: the phone syncs it itself now, or no longer has the story. A running sync ends by itself."""
@@ -840,7 +851,8 @@ def stop_server() -> None:
     threading.Timer(1.5, leave).start()  # time for the voice to be stopped by its watcher
 
 
-@app.post("/v1/jobs/{job_id}/hold", dependencies=[Depends(auth)])
+@app.post("/v1/jobs/{job_id}/hold", dependencies=[Depends(auth)], tags=["Server page"], summary="Put a job on hold",
+          responses=apidoc.answers(apidoc.Job, {404: "Unknown job", 409: "It cannot be put on hold now"}))
 def hold_job(job_id: str):
     """Stops working on a job and keeps everything it has made (see put_on_hold). It stays on hold
     until it is continued from the page, from the icon, or at the start of the server."""
@@ -853,7 +865,8 @@ def hold_job(job_id: str):
     return j.view()
 
 
-@app.post("/v1/jobs/{job_id}/continue", dependencies=[Depends(auth)])
+@app.post("/v1/jobs/{job_id}/continue", dependencies=[Depends(auth)], tags=["Server page"], summary="Continue a job",
+          responses=apidoc.answers(apidoc.Job, {404: "Unknown job", 409: "There is nothing to continue"}))
 def continue_job(job_id: str):
     """Puts a job that is on hold, or a narration that stopped with finished pieces, back in line."""
     j = jobs.get(job_id)
@@ -865,7 +878,8 @@ def continue_job(job_id: str):
     return j.view()
 
 
-@app.post("/v1/gpu-share", dependencies=[Depends(auth)])
+@app.post("/v1/gpu-share", dependencies=[Depends(auth)], tags=["Server page"], summary="Set how much of the graphics card the work takes",
+          openapi_extra=apidoc.body(apidoc.GpuShare), responses=apidoc.answers(apidoc.GpuShare, {400: "Not a share from 10 to 100"}))
 def set_gpu_share(body: dict = Body(...)):
     """{"share": 10-100}: the share of the graphics card the work may take from now on, running
     work included (gpu_share.py). Until the server stops: then the setting again."""
@@ -878,13 +892,14 @@ def set_gpu_share(body: dict = Body(...)):
     return {"share": share}
 
 
-@app.post("/v1/hold", dependencies=[Depends(auth)])
+@app.post("/v1/hold", dependencies=[Depends(auth)], tags=["Server page"], summary="Put everything on hold", responses=apidoc.answers(apidoc.Message))
 def hold_all():
     """Puts everything that can be on hold: what waits first, then what runs (see hold_everything)."""
     return {"message": hold_everything()}
 
 
-@app.post("/v1/continue", dependencies=[Depends(auth)])
+@app.post("/v1/continue", dependencies=[Depends(auth)], tags=["Server page"], summary="Continue everything on hold",
+          responses=apidoc.answers(apidoc.Message))
 def continue_all():
     """Continues everything that is on hold."""
     return {"message": continue_everything()}
@@ -917,14 +932,16 @@ def _set_languages(langs: list[str]) -> None:
     pipeline.ALIGN_MODELS.update(current)
 
 
-@app.get("/v1/languages", dependencies=[Depends(auth)])
+@app.get("/v1/languages", dependencies=[Depends(auth)], tags=["Server page"], summary="Every language the server can have")
 def list_languages():
     """Every language the server can have: installed or not, its voice, the space it takes, how to add it."""
     return {"languages": langmanage.status(languages.enabled(os.environ), narrate.installed_voices(), HUB, MODELS_DIR, DATA),
             "shared": not langmanage.ours(HUB, MODELS_DIR), "adding": dict(ADDING), "narrator": languages.NARRATOR}
 
 
-@app.post("/v1/languages/{code}/remove", dependencies=[Depends(auth)])
+@app.post("/v1/languages/{code}/remove", dependencies=[Depends(auth)], tags=["Server page"], summary="Remove a language",
+          openapi_extra=apidoc.body(apidoc.RemoveLanguage, required=False),
+          responses=apidoc.answers(errors={400: "The last language, or one that is not installed", 409: "Not now: see the detail"}))
 def remove_language(code: str, body: dict = Body(default={})):
     """Removes a language: its word-timing model and its narrator made here are deleted (in the server's own
     models folder only), and the voice models named in "voices" if no remaining language needs them."""
@@ -982,7 +999,10 @@ def _add_language(code: str, description: str) -> None:
         log(f"adding {lang['name']} failed: {e}")
 
 
-@app.post("/v1/languages/{code}/add", dependencies=[Depends(auth)])
+@app.post("/v1/languages/{code}/add", dependencies=[Depends(auth)], tags=["Server page"], summary="Add a language",
+          openapi_extra=apidoc.body(apidoc.AddLanguage, required=False),
+          responses=apidoc.answers(errors={400: "Already installed", 404: "A language the server does not know",
+                                           409: "Not now: see the detail"}))
 def add_language(code: str, body: dict = Body(default={})):
     """Adds a language whose voice model is installed: its word-timing model is downloaded and, for a
     VoxCPM2 language without a narrator, one is made from body "narrator" (a description). In the background;
@@ -1007,7 +1027,7 @@ def add_language(code: str, body: dict = Body(default={})):
     return {"adding": code}
 
 
-@app.get("/v1/jobs", dependencies=[Depends(auth)])
+@app.get("/v1/jobs", dependencies=[Depends(auth)], tags=["Server page"], summary="Every job, with details for the page")
 def list_jobs():
     """Every job the server knows, for its own page: what the phone sees of each, what it is in words,
     and what can be done with it now."""
@@ -1055,7 +1075,8 @@ def page():
                         headers={"Cache-Control": "no-cache"})
 
 
-@app.get("/v1/jobs/{job_id}", dependencies=[Depends(auth)])
+@app.get("/v1/jobs/{job_id}", dependencies=[Depends(auth)], tags=["Jobs"], summary="Follow a job",
+         responses=apidoc.answers(apidoc.Job, {404: "The server does not know the job: send it again"}))
 def job_status(job_id: str):
     if job_id not in jobs:  # still 404, which app 0.1.5 shows as "Server error 404: <detail>"
         raise HTTPException(status_code=404, detail=unfinished.JOB_GONE)
@@ -1067,7 +1088,8 @@ def job_status(job_id: str):
 positions = Positions(DATA / "positions.json")
 
 
-@app.get("/v1/positions/{key}", dependencies=[Depends(auth)])
+@app.get("/v1/positions/{key}", dependencies=[Depends(auth)], tags=["Reading positions"], summary="Where the reader is in a book",
+         responses=apidoc.answers(apidoc.Position, {404: "No position for this book yet"}))
 def get_position(key: str):
     found = positions.get(key)
     if found is None:
@@ -1075,7 +1097,9 @@ def get_position(key: str):
     return found
 
 
-@app.put("/v1/positions/{key}", dependencies=[Depends(auth)])
+@app.put("/v1/positions/{key}", dependencies=[Depends(auth)], tags=["Reading positions"], summary="Say where the reader is",
+         openapi_extra=apidoc.body(apidoc.PositionIn),
+         responses=apidoc.answers(apidoc.Position, {400: "The body or the key does not fit"}))
 def put_position(key: str, body: dict = Body(...)):
     given = valid_position(key, body)
     if given is None:
@@ -1088,12 +1112,14 @@ def put_position(key: str, body: dict = Body(...)):
 MODEL_DIR = ONNX
 
 
-@app.get("/v1/models", dependencies=[Depends(auth)])
+@app.get("/v1/models", dependencies=[Depends(auth)], tags=["Phone models"], summary="The model files the server has",
+         responses=apidoc.answers({"type": "array", "items": {"type": "string"}}))
 def list_models():
     return sorted(f.name for f in MODEL_DIR.glob("*") if f.name.endswith((".int8.onnx", ".vocab.json")))
 
 
-@app.get("/v1/models/{name}", dependencies=[Depends(auth)])
+@app.get("/v1/models/{name}", dependencies=[Depends(auth)], tags=["Phone models"], summary="Download a model file",
+         responses=apidoc.answers({"type": "string", "format": "binary"}, {404: "No such model file"}, media="application/octet-stream"))
 def model_file(name: str):
     from fastapi.responses import FileResponse
 
@@ -1103,7 +1129,8 @@ def model_file(name: str):
     return FileResponse(f, media_type="application/octet-stream", filename=name)
 
 
-@app.get("/v1/jobs/{job_id}/result", dependencies=[Depends(auth)])
+@app.get("/v1/jobs/{job_id}/result", dependencies=[Depends(auth)], tags=["Jobs"], summary="Get the sync file, or a part's",
+         responses=apidoc.answers(apidoc.SyncFile, {404: "Unknown job, or no such part", 409: "The job is not done yet"}))
 def job_result(job_id: str, part: int = 0):
     j = jobs.get(job_id)
     if j is None:

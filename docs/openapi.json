@@ -1,0 +1,2037 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Raccontami sync server",
+    "description": "The server of [Raccontami](https://github.com/alessandrobelli/raccontami-server): it times an\naudiobook to its text word by word, narrates a text with a voice, and keeps where a reader stopped.\n\nEvery request except `GET /v1/hello` needs `Authorization: Bearer <token>`. The server speaks HTTPS\nwith a certificate it made itself: see the guide pages for how a client pins it. Errors are\n`{\"detail\": \"<sentence>\"}`. Routes tagged *Server page* are for the server's own page and may change.",
+    "version": "0.5.0"
+  },
+  "servers": [
+    {
+      "url": "https://192.168.1.20:8765",
+      "description": "An example: the address in the server's window"
+    }
+  ],
+  "paths": {
+    "/v1/hello": {
+      "get": {
+        "tags": [
+          "Connect"
+        ],
+        "summary": "Is this a Raccontami server?",
+        "description": "No token needed: lets the app's \"Search local network\" recognize this server.\nSays only that it is a Raccontami server, its name and version.",
+        "operationId": "hello",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Hello"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/v1/health": {
+      "get": {
+        "tags": [
+          "Connect"
+        ],
+        "summary": "Check the token and what the server can do",
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/jobs": {
+      "post": {
+        "tags": [
+          "Sync an audiobook"
+        ],
+        "summary": "Send an audiobook and its text",
+        "operationId": "create_job",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncUpload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "meta does not fit, or the server does not have the language",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request is too large (`too large`): 4 GB for an audiobook, 64 MB for the rest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Server page"
+        ],
+        "summary": "Every job, with details for the page",
+        "description": "Every job the server knows, for its own page: what the phone sees of each, what it is in words,\nand what can be done with it now.",
+        "operationId": "list_jobs",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/narrations": {
+      "post": {
+        "tags": [
+          "Narrate a text"
+        ],
+        "summary": "Send a text to narrate",
+        "operationId": "create_narration",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Narration"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body does not fit, or the server has no voice for the language",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request is too large (`too large`): 4 GB for an audiobook, 64 MB for the rest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/jobs/{job_id}/audio": {
+      "get": {
+        "tags": [
+          "Narrate a text"
+        ],
+        "summary": "Download the narration, or a part of it",
+        "operationId": "job_audio",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "part",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "title": "Part"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "audio/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown narration, or no such part",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The narration is not done yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/jobs/{job_id}": {
+      "delete": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Delete a job",
+        "description": "Deletes a narration (a running one stops within seconds), or a sync the server is not working\non: the phone syncs it itself now, or no longer has the story. A running sync ends by itself.",
+        "operationId": "delete_job",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deleted"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sync that is running ends by itself",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Follow a job",
+        "operationId": "job_status",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server does not know the job: send it again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/jobs/{job_id}/hold": {
+      "post": {
+        "tags": [
+          "Server page"
+        ],
+        "summary": "Put a job on hold",
+        "description": "Stops working on a job and keeps everything it has made (see put_on_hold). It stays on hold\nuntil it is continued from the page, from the icon, or at the start of the server.",
+        "operationId": "hold_job",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It cannot be put on hold now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/jobs/{job_id}/continue": {
+      "post": {
+        "tags": [
+          "Server page"
+        ],
+        "summary": "Continue a job",
+        "description": "Puts a job that is on hold, or a narration that stopped with finished pieces, back in line.",
+        "operationId": "continue_job",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "There is nothing to continue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/gpu-share": {
+      "post": {
+        "tags": [
+          "Server page"
+        ],
+        "summary": "Set how much of the graphics card the work takes",
+        "description": "{\"share\": 10-100}: the share of the graphics card the work may take from now on, running\nwork included (gpu_share.py). Until the server stops: then the setting again.",
+        "operationId": "set_gpu_share",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GpuShare"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GpuShare"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a share from 10 to 100",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request is too large (`too large`): 4 GB for an audiobook, 64 MB for the rest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/hold": {
+      "post": {
+        "tags": [
+          "Server page"
+        ],
+        "summary": "Put everything on hold",
+        "description": "Puts everything that can be on hold: what waits first, then what runs (see hold_everything).",
+        "operationId": "hold_all",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/continue": {
+      "post": {
+        "tags": [
+          "Server page"
+        ],
+        "summary": "Continue everything on hold",
+        "description": "Continues everything that is on hold.",
+        "operationId": "continue_all",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/languages": {
+      "get": {
+        "tags": [
+          "Server page"
+        ],
+        "summary": "Every language the server can have",
+        "description": "Every language the server can have: installed or not, its voice, the space it takes, how to add it.",
+        "operationId": "list_languages",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/languages/{code}/remove": {
+      "post": {
+        "tags": [
+          "Server page"
+        ],
+        "summary": "Remove a language",
+        "description": "Removes a language: its word-timing model and its narrator made here are deleted (in the server's own\nmodels folder only), and the voice models named in \"voices\" if no remaining language needs them.",
+        "operationId": "remove_language",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Code"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveLanguage"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "The last language, or one that is not installed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not now: see the detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request is too large (`too large`): 4 GB for an audiobook, 64 MB for the rest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/languages/{code}/add": {
+      "post": {
+        "tags": [
+          "Server page"
+        ],
+        "summary": "Add a language",
+        "description": "Adds a language whose voice model is installed: its word-timing model is downloaded and, for a\nVoxCPM2 language without a narrator, one is made from body \"narrator\" (a description). In the background;\nGET /v1/languages says how it goes. A language needing a voice model not installed needs the installer.",
+        "operationId": "add_language",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Code"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddLanguage"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Already installed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "A language the server does not know",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not now: see the detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request is too large (`too large`): 4 GB for an audiobook, 64 MB for the rest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/positions/{key}": {
+      "get": {
+        "tags": [
+          "Reading positions"
+        ],
+        "summary": "Where the reader is in a book",
+        "operationId": "get_position",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Position"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No position for this book yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Reading positions"
+        ],
+        "summary": "Say where the reader is",
+        "operationId": "put_position",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PositionIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Position"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body or the key does not fit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request is too large (`too large`): 4 GB for an audiobook, 64 MB for the rest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/models": {
+      "get": {
+        "tags": [
+          "Phone models"
+        ],
+        "summary": "The model files the server has",
+        "operationId": "list_models",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/models/{name}": {
+      "get": {
+        "tags": [
+          "Phone models"
+        ],
+        "summary": "Download a model file",
+        "operationId": "model_file",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such model file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/jobs/{job_id}/result": {
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Get the sync file, or a part's",
+        "operationId": "job_result",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "part",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "title": "Part"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncFile"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown job, or no such part",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The job is not done yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "msg": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "input": {},
+          "ctx": {
+            "type": "object"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "Error": {
+        "properties": {
+          "detail": {
+            "description": "What went wrong, in a sentence that can be shown to the reader as it is.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "Error",
+        "type": "object"
+      },
+      "Hello": {
+        "properties": {
+          "app": {
+            "const": "raccontami",
+            "description": "Always `raccontami`: how a search recognizes the server.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The server's name, by default its computer's name.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The server's version, such as `0.5.0`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "name",
+          "version"
+        ],
+        "title": "Hello",
+        "type": "object"
+      },
+      "Voice": {
+        "properties": {
+          "id": {
+            "description": "What `cast` in a narration uses.",
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "gender": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "gender"
+        ],
+        "title": "Voice",
+        "type": "object"
+      },
+      "Health": {
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "gpu": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The graphics card that does the work, or null without one."
+          },
+          "queue": {
+            "description": "Syncs waiting.",
+            "type": "integer"
+          },
+          "languages": {
+            "description": "The languages the server syncs, as codes like `en`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "narration": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The languages the server narrates, each with the label of its voice.",
+            "type": "object"
+          },
+          "voices": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/Voice"
+              },
+              "type": "array"
+            },
+            "description": "Further voices a narrator can be given, per language. A language missing here has one voice.",
+            "type": "object"
+          },
+          "freeBytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "For the server's page."
+          },
+          "gpuShare": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "For the server's page."
+          },
+          "latestUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "For the server's page."
+          },
+          "updatesBySelf": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "For the server's page."
+          },
+          "reportUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "For the server's page."
+          }
+        },
+        "required": [
+          "ok",
+          "version",
+          "name",
+          "gpu",
+          "queue",
+          "languages",
+          "narration",
+          "voices"
+        ],
+        "title": "Health",
+        "type": "object"
+      },
+      "Partial": {
+        "properties": {
+          "release": {
+            "description": "The part's number: ask for it with `?part=N`. A newer part replaces an older one.",
+            "type": "integer"
+          },
+          "audioSeconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "How long the part's audio is."
+          },
+          "toToken": {
+            "description": "The last token the part reaches.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "release",
+          "toToken"
+        ],
+        "title": "Partial",
+        "type": "object"
+      },
+      "Job": {
+        "properties": {
+          "id": {
+            "description": "A hash of what was sent: sending the same thing again gives the same job.",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "sync",
+              "narrate"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "description": "`held`: the person at the server put it on hold. Treat a state you do not know as waiting.",
+            "enum": [
+              "queued",
+              "running",
+              "held",
+              "done",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What it is doing: `queued`, `decode`, `transcribe`, `match`, `align`, `narrate`, `encode`, `done` or `held`."
+          },
+          "progress": {
+            "description": "From 0 to 1.",
+            "type": "number"
+          },
+          "etaSeconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Roughly how long until it is done, when the server can tell."
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Why it failed, in a sentence for the reader."
+          },
+          "partial": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Partial"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Narrations: the latest part that can already be downloaded."
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "state",
+          "progress"
+        ],
+        "title": "Job",
+        "type": "object"
+      },
+      "SyncMeta": {
+        "description": "The `meta` field of `POST /v1/jobs`, sent as a JSON text.",
+        "properties": {
+          "lang": {
+            "description": "A language from `languages` in `GET /v1/health`.",
+            "examples": [
+              "en"
+            ],
+            "type": "string"
+          },
+          "tokens": {
+            "description": "The book's words in order. The sync file refers to them by index.",
+            "examples": [
+              [
+                "Once",
+                "upon",
+                "a",
+                "time,"
+              ]
+            ],
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "title": {
+            "description": "What the story is called, shown on the server's page. Not part of the job's id.",
+            "type": "string"
+          },
+          "device": {
+            "description": "Which device sent it, shown on the server's page. Not part of the job's id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lang",
+          "tokens"
+        ],
+        "title": "SyncMeta",
+        "type": "object"
+      },
+      "SyncUpload": {
+        "properties": {
+          "audio": {
+            "description": "The audiobook: one audio file that FFmpeg can read (MP3, M4A/M4B, OGG, WAV...). Up to 4 GB.",
+            "format": "binary",
+            "type": "string"
+          },
+          "meta": {
+            "description": "A JSON text: see SyncMeta, such as `{\"lang\": \"en\", \"tokens\": [\"Once\", \"upon\"]}`.",
+            "examples": [
+              "{\"lang\": \"en\", \"tokens\": [\"Once\", \"upon\", \"a\", \"time,\"]}"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "audio",
+          "meta"
+        ],
+        "title": "SyncUpload",
+        "type": "object"
+      },
+      "Narration": {
+        "properties": {
+          "lang": {
+            "description": "A language from `narration` in `GET /v1/health`.",
+            "examples": [
+              "en"
+            ],
+            "type": "string"
+          },
+          "tokens": {
+            "description": "The text's words in order.",
+            "examples": [
+              [
+                "Once",
+                "upon",
+                "a",
+                "time,"
+              ]
+            ],
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "paragraphs": {
+            "description": "The index of the first token of each paragraph.",
+            "examples": [
+              [
+                0
+              ]
+            ],
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "start": {
+            "description": "The first token to read: the words before it (title page, index) are kept but not read. Leave it out for 0.",
+            "type": "integer"
+          },
+          "silent": {
+            "description": "Tokens that are in the text but never read aloud.",
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "narrators": {
+            "description": "`[[firstToken, \"<narrator>\"], ...]` in increasing order: who reads from which token on. Send it with `cast`, or neither: one voice then reads everything.",
+            "items": {
+              "items": {},
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "cast": {
+            "description": "`{\"<narrator>\": \"<voice id>\"}`, with ids from `voices` in `GET /v1/health`.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "title": {
+            "description": "Shown on the server's page. Not part of the job's id.",
+            "type": "string"
+          },
+          "device": {
+            "description": "Shown on the server's page. Not part of the job's id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lang",
+          "tokens",
+          "paragraphs"
+        ],
+        "title": "Narration",
+        "type": "object"
+      },
+      "AudioGap": {
+        "properties": {
+          "t0": {
+            "type": "number"
+          },
+          "t1": {
+            "type": "number"
+          },
+          "excerpt": {
+            "description": "What was heard there that is not in the text.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "t0",
+          "t1",
+          "excerpt"
+        ],
+        "title": "AudioGap",
+        "type": "object"
+      },
+      "TextGap": {
+        "properties": {
+          "from": {
+            "type": "integer"
+          },
+          "to": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "title": "TextGap",
+        "type": "object"
+      },
+      "Correction": {
+        "properties": {
+          "t": {
+            "description": "The token.",
+            "type": "integer"
+          },
+          "w": {
+            "description": "The word that was heard instead.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "t",
+          "w"
+        ],
+        "title": "Correction",
+        "type": "object"
+      },
+      "SyncFile": {
+        "properties": {
+          "format": {
+            "const": "raccontami-sync",
+            "type": "string"
+          },
+          "version": {
+            "description": "3 at present.",
+            "type": "integer"
+          },
+          "language": {
+            "type": "string"
+          },
+          "duration": {
+            "description": "The audio's length in seconds.",
+            "type": "number"
+          },
+          "engine": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The models that made it.",
+            "type": "object"
+          },
+          "units": {
+            "description": "`[firstToken, lastToken, startSeconds, endSeconds]`, in order: when each group of tokens is spoken.",
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "audioGaps": {
+            "description": "Audio with no text: an intro, music, a chapter read twice.",
+            "items": {
+              "$ref": "#/components/schemas/AudioGap"
+            },
+            "type": "array"
+          },
+          "textGaps": {
+            "description": "Tokens that are not in the audio.",
+            "items": {
+              "$ref": "#/components/schemas/TextGap"
+            },
+            "type": "array"
+          },
+          "corrections": {
+            "description": "Tokens that were heard as another word.",
+            "items": {
+              "$ref": "#/components/schemas/Correction"
+            },
+            "type": "array"
+          },
+          "partial": {
+            "description": "Only in a part: `{\"release\", \"toToken\"}`.",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "stats": {
+            "additionalProperties": true,
+            "description": "Numbers about the run; they may change.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "format",
+          "version",
+          "language",
+          "duration",
+          "engine",
+          "units",
+          "audioGaps",
+          "textGaps",
+          "corrections",
+          "stats"
+        ],
+        "title": "SyncFile",
+        "type": "object"
+      },
+      "PositionIn": {
+        "properties": {
+          "token": {
+            "description": "The token the reader is at.",
+            "examples": [
+              1234
+            ],
+            "minimum": 0,
+            "type": "integer"
+          },
+          "at": {
+            "description": "When they were there, in milliseconds since 1970.",
+            "examples": [
+              1765650000000
+            ],
+            "exclusiveMinimum": 0,
+            "type": "integer"
+          },
+          "device": {
+            "description": "An id of the device.",
+            "examples": [
+              "pixel-8-a1b2"
+            ],
+            "maxLength": 60,
+            "minLength": 1,
+            "type": "string"
+          },
+          "name": {
+            "description": "The device's name, to show on the other devices.",
+            "examples": [
+              "Anna's phone"
+            ],
+            "maxLength": 60,
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "at",
+          "device"
+        ],
+        "title": "PositionIn",
+        "type": "object"
+      },
+      "Position": {
+        "properties": {
+          "token": {
+            "type": "integer"
+          },
+          "at": {
+            "type": "integer"
+          },
+          "device": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "at",
+          "device",
+          "name"
+        ],
+        "title": "Position",
+        "type": "object"
+      },
+      "GpuShare": {
+        "properties": {
+          "share": {
+            "description": "How much of the graphics card the work may take, in %.",
+            "examples": [
+              50
+            ],
+            "maximum": 100,
+            "minimum": 10,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "share"
+        ],
+        "title": "GpuShare",
+        "type": "object"
+      },
+      "RemoveLanguage": {
+        "properties": {
+          "dryRun": {
+            "description": "Only say what removing would free.",
+            "type": "boolean"
+          },
+          "voices": {
+            "description": "Voice models to delete as well, from `unusedVoices`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "title": "RemoveLanguage",
+        "type": "object"
+      },
+      "AddLanguage": {
+        "properties": {
+          "narrator": {
+            "description": "A description of the narrator to make, for a language that needs one.",
+            "type": "string"
+          }
+        },
+        "title": "AddLanguage",
+        "type": "object"
+      },
+      "Message": {
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "Message",
+        "type": "object"
+      },
+      "Deleted": {
+        "properties": {
+          "deleted": {
+            "description": "The job's id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "title": "Deleted",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "token": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The server's token: shown in its window and in its Connect the phone window."
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "Connect",
+      "description": "Finding the server and checking the token."
+    },
+    {
+      "name": "Sync an audiobook",
+      "description": "Sending an audiobook and its text to be timed word by word."
+    },
+    {
+      "name": "Narrate a text",
+      "description": "Sending a text to be read aloud, and downloading the audio."
+    },
+    {
+      "name": "Jobs",
+      "description": "Following a sync or a narration and getting its sync file."
+    },
+    {
+      "name": "Reading positions",
+      "description": "Where a reader stopped, shared between their devices."
+    },
+    {
+      "name": "Phone models",
+      "description": "Model files for syncing on the phone itself."
+    },
+    {
+      "name": "Server page",
+      "description": "Used by the server's own page. Not part of the stable API: they may change."
+    }
+  ],
+  "security": [
+    {
+      "token": []
+    }
+  ]
+}
