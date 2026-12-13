@@ -1,0 +1,17 @@
+{
+  "name": "raccontami-server-docs",
+  "private": true,
+  "type": "module",
+  "description": "The documentation site of raccontami-server, built with Starlight.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.43.3",
+    "astro": "7.4.1",
+    "starlight-openapi": "0.27.2"
+  }
+}

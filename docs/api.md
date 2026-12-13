@@ -1,5 +1,9 @@
 # Server API
 
+The contract between the server and the Raccontami app, with notes about what older app versions expect. For
+people writing their own app, the [documentation site](https://alessandrobelli.github.io/raccontami-server/)
+has guides and a reference made from `docs/openapi.json` (`tools/export_openapi.py`).
+
 Every request except `/v1/hello` needs `Authorization: Bearer <token>`. JSON in and out unless noted.
 A job's id is a hash of its inputs: sending the same thing twice returns the existing job.
 

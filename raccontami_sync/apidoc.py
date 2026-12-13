@@ -1,0 +1,274 @@
+"""What the API reference says (the docs site, built from site/openapi.json): the shapes of the
+requests and answers, for people writing their own app.
+
+These models only describe. The routes still check what they are sent themselves, so a request that
+does not fit gets the same 400 with a sentence as before, and an answer is never filtered by a model. Export the spec with tools/export_openapi.py.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+DESCRIPTION = """The server of [Raccontami](https://github.com/alessandrobelli/raccontami-server): it times an
+audiobook to its text word by word, narrates a text with a voice, and keeps where a reader stopped.
+
+Every request except `GET /v1/hello` needs `Authorization: Bearer <token>`. The server speaks HTTPS
+with a certificate it made itself: see the guide pages for how a client pins it. Errors are
+`{"detail": "<sentence>"}`. Routes tagged *Server page* are for the server's own page and may change."""
+
+TAGS = [
+    {"name": "Connect", "description": "Finding the server and checking the token."},
+    {"name": "Sync an audiobook", "description": "Sending an audiobook and its text to be timed word by word."},
+    {"name": "Narrate a text", "description": "Sending a text to be read aloud, and downloading the audio."},
+    {"name": "Jobs", "description": "Following a sync or a narration and getting its sync file."},
+    {"name": "Reading positions", "description": "Where a reader stopped, shared between their devices."},
+    {"name": "Phone models", "description": "Model files for syncing on the phone itself."},
+    {"name": "Server page", "description": "Used by the server's own page. Not part of the stable API: they may change."},
+]
+
+
+class _Doc(BaseModel):
+    """Answers may get new fields and requests new optional ones (the guide's "What stays stable" says so),
+    so the schemas do not list "additional properties" on every object."""
+
+
+class Error(_Doc):
+    detail: str = Field(description="What went wrong, in a sentence that can be shown to the reader as it is.")
+
+
+class Hello(_Doc):
+    app: Literal["raccontami"] = Field(description="Always `raccontami`: how a search recognizes the server.")
+    name: str = Field(description="The server's name, by default its computer's name.")
+    version: str = Field(description="The server's version, such as `0.5.0`.")
+
+
+class Voice(_Doc):
+    id: str = Field(description="What `cast` in a narration uses.")
+    label: str
+    gender: str
+
+
+class Health(_Doc):
+    ok: bool
+    version: str
+    name: str
+    gpu: Optional[str] = Field(description="The graphics card that does the work, or null without one.")
+    queue: int = Field(description="Syncs waiting.")
+    languages: list[str] = Field(description="The languages the server syncs, as codes like `en`.")
+    narration: dict[str, str] = Field(description="The languages the server narrates, each with the label of its voice.")
+    voices: dict[str, list[Voice]] = Field(
+        description="Further voices a narrator can be given, per language. A language missing here has one voice.")
+    freeBytes: Optional[int] = Field(None, description="For the server's page.")
+    gpuShare: Optional[int] = Field(None, description="For the server's page.")
+    latestUrl: Optional[str] = Field(None, description="For the server's page.")
+    updatesBySelf: Optional[bool] = Field(None, description="For the server's page.")
+    reportUrl: Optional[str] = Field(None, description="For the server's page.")
+
+
+class Partial(_Doc):
+    release: int = Field(description="The part's number: ask for it with `?part=N`. A newer part replaces an older one.")
+    audioSeconds: Optional[float] = Field(None, description="How long the part's audio is.")
+    toToken: int = Field(description="The last token the part reaches.")
+
+
+class Job(_Doc):
+    id: str = Field(description="A hash of what was sent: sending the same thing again gives the same job.")
+    kind: Literal["sync", "narrate"]
+    state: Literal["queued", "running", "held", "done", "failed"] = Field(
+        description="`held`: the person at the server put it on hold. Treat a state you do not know as waiting.")
+    stage: Optional[str] = Field(
+        None, description="What it is doing: `queued`, `decode`, `transcribe`, `match`, `align`, `narrate`, `encode`, `done` "
+                          "or `held`.")
+    progress: float = Field(description="From 0 to 1.")
+    etaSeconds: Optional[int] = Field(None, description="Roughly how long until it is done, when the server can tell.")
+    error: Optional[str] = Field(None, description="Why it failed, in a sentence for the reader.")
+    partial: Optional[Partial] = Field(None, description="Narrations: the latest part that can already be downloaded.")
+
+
+class SyncMeta(_Doc):
+    """The `meta` field of `POST /v1/jobs`, sent as a JSON text."""
+    lang: str = Field(description="A language from `languages` in `GET /v1/health`.", examples=["en"])
+    tokens: list[str] = Field(min_length=1, description="The book's words in order. The sync file refers to them by index.",
+                              examples=[["Once", "upon", "a", "time,"]])
+    title: Optional[str] = Field(None, description="What the story is called, shown on the server's page. Not part of the job's id.")
+    device: Optional[str] = Field(None, description="Which device sent it, shown on the server's page. Not part of the job's id.")
+
+
+class SyncUpload(_Doc):
+    audio: bytes = Field(json_schema_extra={"format": "binary"},
+                         description="The audiobook: one audio file that FFmpeg can read (MP3, M4A/M4B, OGG, WAV...). Up to 4 GB.")
+    meta: str = Field(description="A JSON text: see SyncMeta, such as `{\"lang\": \"en\", \"tokens\": [\"Once\", \"upon\"]}`.",
+                      examples=['{"lang": "en", "tokens": ["Once", "upon", "a", "time,"]}'])
+
+
+class Narration(_Doc):
+    lang: str = Field(description="A language from `narration` in `GET /v1/health`.", examples=["en"])
+    tokens: list[str] = Field(min_length=1, description="The text's words in order.", examples=[["Once", "upon", "a", "time,"]])
+    paragraphs: list[int] = Field(description="The index of the first token of each paragraph.", examples=[[0]])
+    start: Optional[int] = Field(
+        None, description="The first token to read: the words before it (title page, index) are kept but not read. Leave it out for 0.")
+    silent: Optional[list[int]] = Field(None, description="Tokens that are in the text but never read aloud.")
+    narrators: Optional[list[list[Any]]] = Field(
+        None, description="`[[firstToken, \"<narrator>\"], ...]` in increasing order: who reads from which token on. "
+                          "Send it with `cast`, or neither: one voice then reads everything.")
+    cast: Optional[dict[str, str]] = Field(
+        None, description="`{\"<narrator>\": \"<voice id>\"}`, with ids from `voices` in `GET /v1/health`.")
+    title: Optional[str] = Field(None, description="Shown on the server's page. Not part of the job's id.")
+    device: Optional[str] = Field(None, description="Shown on the server's page. Not part of the job's id.")
+
+
+class AudioGap(_Doc):
+    t0: float
+    t1: float
+    excerpt: str = Field(description="What was heard there that is not in the text.")
+
+
+class TextGap(_Doc):
+    from_: int = Field(alias="from")
+    to: int
+
+
+class Correction(_Doc):
+    t: int = Field(description="The token.")
+    w: str = Field(description="The word that was heard instead.")
+
+
+class SyncFile(_Doc):
+    format: Literal["raccontami-sync"]
+    version: int = Field(description="3 at present.")
+    language: str
+    duration: float = Field(description="The audio's length in seconds.")
+    engine: dict[str, str] = Field(description="The models that made it.")
+    units: list[list[float]] = Field(
+        description="`[firstToken, lastToken, startSeconds, endSeconds]`, in order: when each group of tokens is spoken.")
+    audioGaps: list[AudioGap] = Field(description="Audio with no text: an intro, music, a chapter read twice.")
+    textGaps: list[TextGap] = Field(description="Tokens that are not in the audio.")
+    corrections: list[Correction] = Field(description="Tokens that were heard as another word.")
+    partial: Optional[dict[str, int]] = Field(None, description="Only in a part: `{\"release\", \"toToken\"}`.")
+    stats: dict[str, Any] = Field(description="Numbers about the run; they may change.")
+
+
+class PositionIn(_Doc):
+    token: int = Field(ge=0, description="The token the reader is at.", examples=[1234])
+    at: int = Field(gt=0, description="When they were there, in milliseconds since 1970.", examples=[1765650000000])
+    device: str = Field(min_length=1, max_length=60, description="An id of the device.", examples=["pixel-8-a1b2"])
+    name: Optional[str] = Field(None, max_length=60, description="The device's name, to show on the other devices.",
+                                examples=["Anna's phone"])
+
+
+class Position(_Doc):
+    token: int
+    at: int
+    device: str
+    name: str
+
+
+class GpuShare(_Doc):
+    share: int = Field(ge=10, le=100, description="How much of the graphics card the work may take, in %.", examples=[50])
+
+
+class RemoveLanguage(_Doc):
+    dryRun: Optional[bool] = Field(None, description="Only say what removing would free.")
+    voices: Optional[list[str]] = Field(None, description="Voice models to delete as well, from `unusedVoices`.")
+
+
+class AddLanguage(_Doc):
+    narrator: Optional[str] = Field(None, description="A description of the narrator to make, for a language that needs one.")
+
+
+class Message(_Doc):
+    message: str
+
+
+class Deleted(_Doc):
+    deleted: str = Field(description="The job's id.")
+
+
+# where an optional field is left out rather than null: in requests (the routes refuse null) and in the sync file
+NEVER_NULL = ("SyncMeta", "Narration", "PositionIn", "RemoveLanguage", "AddLanguage", "SyncFile")
+SERVERS = [{"url": "https://192.168.1.20:8765", "description": "An example: the address in the server's window"}]
+
+MODELS = [Error, Hello, Voice, Health, Partial, Job, SyncMeta, SyncUpload, Narration, AudioGap, TextGap, Correction,
+          SyncFile, PositionIn, Position, GpuShare, RemoveLanguage, AddLanguage, Message, Deleted]
+
+
+def body(model: type[BaseModel], media: str = "application/json", required: bool = True) -> dict:
+    """openapi_extra for a route: its request body is [model]. The route still reads and checks it itself."""
+    return {"requestBody": {"required": required, "content": {media: {"schema": _ref(model)}}}}
+
+
+def answers(ok: type[BaseModel] | dict | None = None, errors: dict[int, str] | None = None, media: str = "application/json") -> dict:
+    """responses for a route: what it answers when it works ([ok]: a model, or an OpenAPI schema), and the errors it may
+    give besides 401 (all routes but /v1/hello), 413 (a body too large, see gate.py) and FastAPI's 422 (a body that is
+    not JSON, a part number that is not a number): those are added by finish()."""
+    out: dict = {}
+    if ok is not None:
+        out[200] = {"content": {media: {"schema": ok if isinstance(ok, dict) else _ref(ok)}}}
+    for status, why in (errors or {}).items():
+        out[status] = {"description": why, "content": {"application/json": {"schema": _ref(Error)}}}
+    return out
+
+
+def _ref(model: type[BaseModel]) -> dict:
+    return {"$ref": f"#/components/schemas/{model.__name__}"}
+
+
+def finish(spec: dict, open_paths: tuple[str, ...]) -> dict:
+    """The spec FastAPI makes, with the models above, the token as a bearer scheme instead of a header
+    parameter of every route, and the gate's answers. Changes [spec] and returns it."""
+    schemas = spec.setdefault("components", {}).setdefault("schemas", {})
+    for model in MODELS:
+        found = model.model_json_schema(ref_template="#/components/schemas/{model}", by_alias=True)
+        schemas.update(found.pop("$defs", {}))
+        schemas[model.__name__] = found
+    for name, schema in schemas.items():
+        for field in schema.get("properties", {}).values():
+            field.pop("title", None)  # pydantic's title for each field only repeats its name
+            if name in NEVER_NULL and field.get("default", ...) is None:
+                del field["default"]
+                field.update(next(t for t in field.pop("anyOf") if t != {"type": "null"}))
+    # FastAPI's own name for the upload form: replaced by SyncUpload
+    for name in [n for n in schemas if n.startswith("Body_")]:
+        del schemas[name]
+    spec["components"]["securitySchemes"] = {"token": {
+        "type": "http", "scheme": "bearer",
+        "description": "The server's token: shown in its window and in its Connect the phone window."}}
+    spec["security"] = [{"token": []}]
+    for path, methods in spec["paths"].items():
+        for op in methods.values():
+            op["parameters"] = [p for p in op.get("parameters", []) if not (p["in"] == "header" and p["name"] == "authorization")]
+            if not op["parameters"]:
+                del op["parameters"]
+            for media in op.get("requestBody", {}).get("content", {}).values():
+                if "$ref" in media.get("schema", {}):  # the model given with body(), without FastAPI's plain dict
+                    media["schema"] = {"$ref": media["schema"]["$ref"]}
+            responses = op.setdefault("responses", {})
+            if path in open_paths:
+                op["security"] = []
+            else:
+                responses["401"] = {"description": "The token is missing or wrong (`bad token`).",
+                                    "content": {"application/json": {"schema": _ref(Error)}}}
+            if "requestBody" in op:
+                responses["413"] = {"description": "The request is too large (`too large`): 4 GB for an audiobook, 64 MB for the rest.",
+                                    "content": {"application/json": {"schema": _ref(Error)}}}
+            # FastAPI lists 422 for every route with a parameter; it happens only for a body that is not JSON
+            # or a parameter that is not a number (the token's header, which has a default, never gives it)
+            if "requestBody" not in op and all(p.get("schema", {}).get("type") == "string" for p in op.get("parameters", [])):
+                responses.pop("422", None)
+    return spec
+
+
+def install(app, open_paths: tuple[str, ...]) -> None:
+    """Makes app.openapi() (served at /openapi.json and /docs) return the finished spec."""
+    from fastapi.openapi.utils import get_openapi
+
+    def openapi() -> dict:
+        if app.openapi_schema is None:
+            spec = get_openapi(title=app.title, version=app.version, description=DESCRIPTION, routes=app.routes, tags=TAGS,
+                               servers=SERVERS)
+            app.openapi_schema = finish(spec, open_paths)
+        return app.openapi_schema
+
+    app.openapi = openapi

@@ -13,6 +13,9 @@ read aloud when there is no audiobook:
 | **Narrate** | reads a text aloud with a natural voice (English and Italian), then syncs it | ~1 h of work per 3 h of audio |
 | **Phone models** | a second source for the speech models the app uses to sync on the phone (the app downloads them from GitHub first) | – |
 
+**Build an app for it.** The server has an HTTP API for any app: the
+[documentation site](https://alessandrobelli.github.io/raccontami-server/) has guides and the API reference.
+
 **Contents:** [Install](#install) · [What you need](#what-you-need) · [Connect this phone](#connect-this-phone) ·
 [Day to day](#day-to-day) · [Your network](#your-network) · [Voices](#voices) · [Settings](#settings) ·
 [Troubleshooting](#troubleshooting) · [How it works](#how-it-works)
