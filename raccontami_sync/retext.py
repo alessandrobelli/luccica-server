@@ -36,6 +36,16 @@ def job_id(source: Path, lang: str, tokens: list[str]) -> str:
     return h.hexdigest()[:20]
 
 
+def same_text(source: Path, lang: str, tokens: list[str]) -> bool:
+    """Whether [source] already synced exactly these words in this language: then its own result
+    is the answer, and nothing needs doing again (the phone asked after it could not download it)."""
+    try:
+        meta = json.loads((source / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return meta.get("lang") == lang and meta.get("tokens") == tokens
+
+
 def _audio(source: Path, lang: str) -> Path:
     if source.name.startswith("n"):
         raise Refused("A narration has no audiobook to sync again: send the story again.")

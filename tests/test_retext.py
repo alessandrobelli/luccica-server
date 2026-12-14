@@ -83,6 +83,23 @@ class Retext(unittest.TestCase):
         with self.assertRaises(retext.Refused):
             retext.prepare(source, self.root / "new", "en", ["new"])
 
+    def test_the_same_words_in_the_same_language_are_the_same_text(self):
+        source = finished_sync(self.root)
+        self.assertTrue(retext.same_text(source, "en", ["old", "words"]))
+
+    def test_other_words_are_another_text(self):
+        source = finished_sync(self.root)
+        self.assertFalse(retext.same_text(source, "en", ["new", "words"]))
+
+    def test_another_language_is_another_text(self):
+        source = finished_sync(self.root)
+        self.assertFalse(retext.same_text(source, "it", ["old", "words"]))
+
+    def test_a_job_without_meta_is_never_the_same_text(self):
+        source = finished_sync(self.root)
+        (source / "meta.json").unlink()
+        self.assertFalse(retext.same_text(source, "en", ["old", "words"]))
+
     def test_refusals_avoid_the_words_old_apps_take_for_an_unreachable_server(self):
         source = finished_sync(self.root, transcript=False)
         try:

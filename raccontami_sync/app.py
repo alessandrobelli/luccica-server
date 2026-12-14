@@ -656,6 +656,10 @@ def retext_job(job_id: str, body: dict = Body(...)):
     source = jobs.get(job_id)
     if source is None:
         raise HTTPException(status_code=404, detail=unfinished.JOB_GONE)
+    # the very words that job synced (the phone could not download its result): its result is the answer
+    if source.kind == "sync" and source.state in ("queued", "running", "done") and not _outdated(source) \
+            and retext.same_text(source.dir, lang, tokens):
+        return source.view()
 
     new_id = retext.job_id(source.dir, lang, tokens)
     if new_id in jobs and jobs[new_id].state != "failed" and not _outdated(jobs[new_id]):

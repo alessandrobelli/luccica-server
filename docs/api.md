@@ -99,7 +99,8 @@ Tokens are the book's words split at whitespace, in order; the sync file refers 
 sync job (as `GET /v1/jobs/{id}`) with the audio and transcript of job `{id}` and these words. For a book whose
 text changed while its audiobook did not (the phone read its PDF again): nothing is sent again, and the server
 only matches and times the new words, minutes instead of a full sync. The same audio with the same words is the
-same job, so asking twice returns it. `404`: the server does not know job `{id}`. `409` with a `detail` in plain
+same job, so asking twice returns it; asking with the very words job `{id}` was made with returns job `{id}`
+itself (done, or still working), so nothing is redone. `404`: the server does not know job `{id}`. `409` with a `detail` in plain
 words: that job cannot give its audio (not transcribed yet, a narration, another language). On any answer but
 200 the phone sends the story the usual way with `POST /v1/jobs`; servers before this request answer `404` or
 `405`, so new apps work with them too.
