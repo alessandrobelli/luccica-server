@@ -95,6 +95,15 @@ or failed (the phone syncs it itself, or no longer has the story). A running syn
 `POST /v1/jobs`, multipart: `audio` = the file, `meta` = `{"lang": "en|it", "tokens": [...]}`.
 Tokens are the book's words split at whitespace, in order; the sync file refers to their indexes.
 
+`POST /v1/jobs/{id}/retext` with `{"lang", "tokens", "title"?, "device"?}` (the same fields as `meta`) → a new
+sync job (as `GET /v1/jobs/{id}`) with the audio and transcript of job `{id}` and these words. For a book whose
+text changed while its audiobook did not (the phone read its PDF again): nothing is sent again, and the server
+only matches and times the new words, minutes instead of a full sync. The same audio with the same words is the
+same job, so asking twice returns it. `404`: the server does not know job `{id}`. `409` with a `detail` in plain
+words: that job cannot give its audio (not transcribed yet, a narration, another language). On any answer but
+200 the phone sends the story the usual way with `POST /v1/jobs`; servers before this request answer `404` or
+`405`, so new apps work with them too.
+
 ### Narrate a text
 
 `POST /v1/narrations` with `{"lang": "en|it", "tokens": [...], "paragraphs": [first token index of each paragraph]}`

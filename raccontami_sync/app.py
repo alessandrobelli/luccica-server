@@ -6,6 +6,7 @@
   GET  /v1/hello             -> {"app": "raccontami", "name", "version"}  (no token)
   GET  /v1/health            -> {"ok", "gpu", "queue"}
 
+  POST /v1/jobs/{id}/retext  JSON {"lang","tokens"} -> a new sync with the audio and transcript of job {id}
   POST /v1/narrations        JSON {"lang", "tokens", "paragraphs": [first token of each paragraph]}
                              -> {"id", "state"}: the desktop narrates the text with the language's voice
   GET  /v1/jobs/{id}/audio   -> the narrated audio (AAC in .m4a), once the narration is done
@@ -61,7 +62,7 @@ logging.getLogger("torch.distributed.elastic.multiprocessing.redirects").setLeve
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request, UploadFile  # noqa: E402
 from starlette.concurrency import run_in_threadpool  # noqa: E402
 
-from . import aligners, apidoc, awake, banner, cleanup, connect_window, desktopwindow, envs, gpu_share, langmanage, languages, narrate, paths, pipeline, serverwindow, settings, single, tray, unfinished  # noqa: E402
+from . import aligners, apidoc, awake, banner, cleanup, connect_window, desktopwindow, envs, gpu_share, langmanage, languages, narrate, paths, pipeline, retext, serverwindow, settings, single, tray, unfinished  # noqa: E402
 from .gate import Gate  # noqa: E402
 from .jobform import read_job_form  # noqa: E402
 from .jsonfile import read_json, write_json  # noqa: E402
@@ -634,6 +635,44 @@ def _create_job(audio: UploadFile, meta: str):
     work.put(job_id)
     log(f"{j.label()}: received from the phone, {LANG_NAMES.get(lang, lang)}, {len(tokens):,} words, "
         f"{(j.dir / f'audio{suffix}').stat().st_size / 1e6:.0f} MB of audio; queued")
+    return j.view()
+
+
+@app.post("/v1/jobs/{job_id}/retext", dependencies=[Depends(auth)], tags=["Jobs"], summary="Sync the same audiobook with new text",
+          openapi_extra=apidoc.body(apidoc.SyncMeta),
+          responses=apidoc.answers(apidoc.Job, {400: "The body does not fit, or the language is missing",
+                                                404: "The server does not know the job: send the story again",
+                                                409: "The job cannot give its audio (not listened to yet, a narration, another language)"}))
+def retext_job(job_id: str, body: dict = Body(...)):
+    """A new sync job with the old job's audio and transcript and new words: the phone read the
+    book again (see retext.py), and nothing has to be sent or transcribed again."""
+    try:
+        lang, tokens = body["lang"], body["tokens"]
+        assert isinstance(tokens, list) and tokens and all(isinstance(t, str) for t in tokens)
+    except Exception:
+        raise HTTPException(status_code=400, detail="body must be JSON with lang and a non-empty tokens list")
+    if lang not in pipeline.ALIGN_MODELS:
+        raise HTTPException(status_code=400, detail=languages.missing(lang))
+    source = jobs.get(job_id)
+    if source is None:
+        raise HTTPException(status_code=404, detail=unfinished.JOB_GONE)
+
+    new_id = retext.job_id(source.dir, lang, tokens)
+    if new_id in jobs and jobs[new_id].state != "failed" and not _outdated(jobs[new_id]):
+        return jobs[new_id].view()
+    j = JobState(new_id)
+    if j.dir.exists():
+        shutil.rmtree(j.dir)
+    try:
+        audio = retext.prepare(source.dir, j.dir, lang, tokens)
+    except retext.Refused as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    unfinished.write_label(j.dir, body.get("title"), body.get("device"))
+    j.save()
+    jobs[new_id] = j
+    work.put(new_id)
+    log(f"{j.label()}: new text for the audio of sync {job_id[:8]}, {LANG_NAMES.get(lang, lang)}, {len(tokens):,} words, "
+        f"{audio.stat().st_size / 1e6:.0f} MB of audio already here; queued")
     return j.view()
 
 
