@@ -58,10 +58,12 @@ for _name, _value in (("HF_HUB_DISABLE_PROGRESS_BARS", "1"), ("HF_HUB_DISABLE_SY
     os.environ.setdefault(_name, _value)
 logging.getLogger("torch.distributed.elastic.multiprocessing.redirects").setLevel(logging.ERROR)
 
-from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, UploadFile  # noqa: E402
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request, UploadFile  # noqa: E402
+from starlette.concurrency import run_in_threadpool  # noqa: E402
 
 from . import aligners, apidoc, awake, banner, cleanup, connect_window, desktopwindow, envs, gpu_share, langmanage, languages, narrate, paths, pipeline, serverwindow, settings, single, tray, unfinished  # noqa: E402
 from .gate import Gate  # noqa: E402
+from .jobform import read_job_form  # noqa: E402
 from .jsonfile import read_json, write_json  # noqa: E402
 from .positions import Positions, valid as valid_position  # noqa: E402
 from .version import LATEST, REPORT, VERSION  # noqa: E402
@@ -581,7 +583,16 @@ def _outdated(j: JobState) -> bool:
 @app.post("/v1/jobs", dependencies=[Depends(auth)], tags=["Sync an audiobook"], summary="Send an audiobook and its text",
           openapi_extra=apidoc.body(apidoc.SyncUpload, "multipart/form-data"),
           responses=apidoc.answers(apidoc.Job, {400: "meta does not fit, or the server does not have the language"}))
-def create_job(audio: UploadFile = File(...), meta: str = Form(...)):
+async def create_job(request: Request):
+    # read here, not with File/Form: a long book's meta is over Starlette's 1 MB per field
+    audio, meta = await read_job_form(request, meta_limit=MAX_BODY)
+    try:
+        return await run_in_threadpool(_create_job, audio, meta)
+    finally:
+        await request.close()  # the form's temporary file: the audio has been copied out of it
+
+
+def _create_job(audio: UploadFile, meta: str):
     try:
         m = json.loads(meta)
         lang, tokens = m["lang"], m["tokens"]
