@@ -86,6 +86,9 @@ class VoiceLibraryTest(unittest.TestCase):
         from raccontami_sync.narrate import voice_library
 
         with tempfile.TemporaryDirectory() as d:
+            # clips are only for a voice that clones from them: say Italian has one here, whatever this
+            # machine has installed (its default voice may be another model)
+            (Path(d) / "voices.json").write_text('{"it": {"engine": "voxcpm2"}}', encoding="utf-8")
             folder = Path(d) / "voices" / "it"
             folder.mkdir(parents=True)
             (folder / "anna.wav").write_bytes(b"")
