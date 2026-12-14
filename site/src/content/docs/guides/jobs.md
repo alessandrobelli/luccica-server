@@ -9,7 +9,8 @@ on in the background, for minutes or hours. Your app follows it with `GET /v1/jo
 ## Sending
 
 - **Sync an audiobook:** `POST /v1/jobs`, a multipart form with `audio` (the file) and `meta` (a
-  JSON text: `{"lang": "en", "tokens": [...]}`). Up to 4 GB.
+  JSON text: `{"lang": "en", "tokens": [...]}`). Up to 4 GB. For a big file, prefer
+  [sending in pieces](#sending-an-audiobook-in-pieces).
 - **Narrate a text:** `POST /v1/narrations` with JSON: `{"lang": "en", "tokens": [...], "paragraphs": [...]}`.
 
 Use a language the server has: `languages` in `GET /v1/health` for a sync, `narration` for a
@@ -25,6 +26,26 @@ Both answer with the job:
 The id is a hash of what you sent, so sending the same thing again answers with the same job (see
 [Words and tokens](/raccontami-server/guides/words/#a-jobs-id-comes-from-what-you-send)). After a
 failure, sending it again starts it again.
+
+## Sending an audiobook in pieces
+
+An audiobook can be gigabytes, and a phone loses its connection. Sent in pieces, a send that stops
+goes on from where it stopped instead of starting over:
+
+1. `POST /v1/uploads` with JSON `{"size": <bytes>, "name": "book.m4b"}`. The answer is
+   `{"id", "size", "received": 0}`. The name only tells the server what kind of audio it is. A file
+   larger than the server takes is `413`.
+2. `PUT /v1/uploads/{id}?offset=N` with the next bytes as the body, up to 16 MB at a time, starting
+   at `N = received`. Each answer gives the new `received`.
+3. After a lost connection, `GET /v1/uploads/{id}` says how much arrived: carry on from `received`.
+   A piece that does not start there is `409`.
+4. Once every byte is there, `POST /v1/uploads/{id}/job` with the same JSON as `meta` above. It
+   answers with the job, exactly as `POST /v1/jobs` would, with the same id for the same book. The
+   upload is then gone.
+
+`404` on an upload means the server does not know it (an unfinished upload is deleted after a week):
+start a new one. A server older than this answers `404` or `405` to `POST /v1/uploads`: send with
+`POST /v1/jobs` instead.
 
 ## Following
 
@@ -54,6 +75,22 @@ button; show your own words.)
 - `GET /v1/jobs/{id}/audio`: for a narration, the audio (AAC in an `.m4a`, `audio/mp4`), once `done`.
 
 Before that, both are `409`.
+
+## New text, same audio
+
+When the book's text changes and its audiobook does not (for example, the reader imported the PDF
+again), there is no need to send the audio again.
+`POST /v1/jobs/{id}/retext` with `{"lang", "tokens"}` (the same fields as `meta`), where `{id}` is
+the earlier sync of that audiobook, answers with a new sync job. The server reuses the audio and the
+transcript it already has and only matches and times the new words: minutes instead of a full sync.
+Follow it and get its result like any other job.
+
+- The very same words as job `{id}` answer with job `{id}` itself, so nothing is redone.
+- `404`: the server no longer knows job `{id}`. `409`: that job cannot lend its audio (it is not
+  transcribed yet, it is a narration, or it is in another language); the detail says which.
+
+On any answer but `200`, send the audiobook again the usual way. A server older than this answers
+`404` or `405` too, so this fallback also covers it.
 
 ## Listening before the end
 
