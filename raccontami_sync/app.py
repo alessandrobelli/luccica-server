@@ -65,6 +65,7 @@ from starlette.concurrency import run_in_threadpool  # noqa: E402
 from . import aligners, apidoc, awake, banner, cleanup, connect_window, desktopwindow, envs, gpu_share, langmanage, languages, narrate, paths, pipeline, retext, serverwindow, settings, single, tray, unfinished  # noqa: E402
 from .gate import Gate  # noqa: E402
 from .jobform import read_job_form  # noqa: E402
+from .uploads import UploadError, Uploads  # noqa: E402
 from .jsonfile import read_json, write_json  # noqa: E402
 from .positions import Positions, valid as valid_position  # noqa: E402
 from .version import LATEST, REPORT, VERSION  # noqa: E402
@@ -450,6 +451,8 @@ async def _lifespan(_app):
 
     asyncio.get_running_loop().set_exception_handler(quiet_drops)  # a phone that hangs up is not an error
     _load_existing()
+    if gone := uploads.cleanup(UPLOAD_MAX_AGE_S):
+        log(f"{gone} unfinished upload(s) from over a week ago deleted")
     threading.Thread(target=_worker, daemon=True).start()
     threading.Thread(target=_narration_worker, daemon=True).start()
     import torch
@@ -537,6 +540,8 @@ OPEN_PATHS = ("/v1/hello", "/")  # no token needed
 apidoc.install(app, OPEN_PATHS)  # the API reference: /openapi.json, the docs site (tools/export_openapi.py)
 # token and size are checked here, before any of a request's body is read (see gate.py)
 MAX_UPLOAD = 4 * 1024 ** 3  # an audiobook; long ones are around 1 GB
+uploads = Uploads(DATA / "uploads", MAX_UPLOAD)  # audiobooks sent in pieces (uploads.py)
+UPLOAD_MAX_AGE_S = 7 * 24 * 3600  # an upload never finished is deleted after a week
 MAX_BODY = 64 * 1024 ** 2  # everything else, the text of a long book included
 app.add_middleware(Gate, token=TOKEN, open_paths=OPEN_PATHS, default_limit=MAX_BODY, limits={"/v1/jobs": MAX_UPLOAD})
 
@@ -593,9 +598,9 @@ async def create_job(request: Request):
         await request.close()  # the form's temporary file: the audio has been copied out of it
 
 
-def _create_job(audio: UploadFile, meta: str):
+def _sync_meta(m) -> tuple[str, list[str]]:
+    """The language and words of a sync, checked: 400 in plain words when they do not fit."""
     try:
-        m = json.loads(meta)
         lang, tokens = m["lang"], m["tokens"]
         assert isinstance(tokens, list) and tokens
         assert all(isinstance(t, str) for t in tokens)
@@ -603,13 +608,28 @@ def _create_job(audio: UploadFile, meta: str):
         raise HTTPException(status_code=400, detail="meta must be JSON with lang and a non-empty tokens list")
     if lang not in pipeline.ALIGN_MODELS:
         raise HTTPException(status_code=400, detail=languages.missing(lang))  # plain words: the phone shows them
+    return lang, tokens
 
+
+def _create_job(audio: UploadFile, meta: str):
+    try:
+        m = json.loads(meta)
+    except Exception:
+        raise HTTPException(status_code=400, detail="meta must be JSON with lang and a non-empty tokens list")
+    lang, tokens = _sync_meta(m)
     tmp = JOBS / f"upload-{secrets.token_hex(6)}"
     h = hashlib.sha256()
     with open(tmp, "wb") as f:
         while chunk := audio.file.read(1 << 20):
             h.update(chunk)
             f.write(chunk)
+    suffix = Path(audio.filename or "audio.mp3").suffix.lower() or ".mp3"
+    return _job_from_file(tmp, h, suffix, m, lang, tokens)
+
+
+def _job_from_file(tmp: Path, h, suffix: str, m: dict, lang: str, tokens: list[str]):
+    """A sync job from a received audiobook at [tmp], whose bytes [h] has hashed. The id is the hash of
+    the audio and the words, so the same book sent again, in one request or in pieces, is the same job."""
     h.update(json.dumps({"lang": lang, "tokens": tokens}, ensure_ascii=False).encode())
     job_id = h.hexdigest()[:20]
 
@@ -626,7 +646,6 @@ def _create_job(audio: UploadFile, meta: str):
     j.dir.mkdir(parents=True)
     if transcript is not None:
         (j.dir / "transcript.json").write_text(transcript, encoding="utf-8")
-    suffix = Path(audio.filename or "audio.mp3").suffix.lower() or ".mp3"
     tmp.replace(j.dir / f"audio{suffix}")
     (j.dir / "meta.json").write_text(json.dumps({"lang": lang, "tokens": tokens}, ensure_ascii=False), encoding="utf-8")
     unfinished.write_label(j.dir, m.get("title"), m.get("device"))  # for people: not part of what the job is
@@ -636,6 +655,61 @@ def _create_job(audio: UploadFile, meta: str):
     log(f"{j.label()}: received from the phone, {LANG_NAMES.get(lang, lang)}, {len(tokens):,} words, "
         f"{(j.dir / f'audio{suffix}').stat().st_size / 1e6:.0f} MB of audio; queued")
     return j.view()
+
+
+# ---- audiobooks sent in pieces: a send that stops goes on from where it stopped (uploads.py)
+
+def _upload_error(e: UploadError):
+    return HTTPException(status_code=e.status, detail=str(e))
+
+
+@app.post("/v1/uploads", dependencies=[Depends(auth)], tags=["Jobs"], summary="Start sending an audiobook in pieces",
+          responses=apidoc.answers(None, {400: "size is missing or not a number", 413: "The file is larger than the server takes"}))
+def start_upload(body: dict = Body(...)):
+    try:
+        return uploads.start(body.get("size"), str(body.get("name") or ""))
+    except UploadError as e:
+        raise _upload_error(e)
+
+
+@app.get("/v1/uploads/{upload_id}", dependencies=[Depends(auth)], tags=["Jobs"], summary="How much of an upload the server has",
+         responses=apidoc.answers(None, {404: "The server does not know the upload: start again"}))
+def upload_status(upload_id: str):
+    try:
+        return uploads.view(upload_id)
+    except UploadError as e:
+        raise _upload_error(e)
+
+
+@app.put("/v1/uploads/{upload_id}", dependencies=[Depends(auth)], tags=["Jobs"], summary="Send the next piece",
+         responses=apidoc.answers(None, {404: "The server does not know the upload", 409: "The piece does not start where the file ends",
+                                         400: "The piece goes past the end", 413: "The piece is too large"}))
+async def upload_piece(upload_id: str, offset: int, request: Request):
+    piece = await request.body()
+    try:
+        return await run_in_threadpool(uploads.append, upload_id, offset, piece)
+    except UploadError as e:
+        raise _upload_error(e)
+
+
+@app.post("/v1/uploads/{upload_id}/job", dependencies=[Depends(auth)], tags=["Jobs"], summary="Sync a finished upload",
+          openapi_extra=apidoc.body(apidoc.SyncMeta),
+          responses=apidoc.answers(apidoc.Job, {400: "The body does not fit, or the language is missing",
+                                                404: "The server does not know the upload", 409: "Not every byte has arrived yet"}))
+def job_from_upload(upload_id: str, body: dict = Body(...)):
+    lang, tokens = _sync_meta(body)
+    try:
+        part = uploads.complete_file(upload_id)
+        suffix = uploads.suffix(upload_id)
+    except UploadError as e:
+        raise _upload_error(e)
+    h = hashlib.sha256()
+    with open(part, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    view = _job_from_file(part, h, suffix, body, lang, tokens)
+    uploads.remove(upload_id)  # the file has moved into the job (or was dropped as already there)
+    return view
 
 
 @app.post("/v1/jobs/{job_id}/retext", dependencies=[Depends(auth)], tags=["Jobs"], summary="Sync the same audiobook with new text",
