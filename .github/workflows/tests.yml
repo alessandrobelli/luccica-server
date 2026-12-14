@@ -1,7 +1,7 @@
 name: Tests
 
-# The unit tests that need only Python. Tests of code that loads the speech models
-# are skipped here: PyTorch and the models are too large for this check.
+# The unit tests that need only Python and the small web packages. Tests of code that loads the
+# speech models are skipped here: PyTorch and the models are too large for this check.
 on:
   pull_request:
   push:
@@ -21,6 +21,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      # the versions in requirements-lock-windows.txt: the job form is read with Starlette's own limits
+      - name: Install the web packages
+        run: python -m pip install starlette==1.10.0 python-multipart==0.0.33 httpx2==2.16.0
 
       - name: Run the tests
         run: python -m unittest discover tests -v
