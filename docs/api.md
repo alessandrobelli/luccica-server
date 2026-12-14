@@ -95,6 +95,17 @@ or failed (the phone syncs it itself, or no longer has the story). A running syn
 `POST /v1/jobs`, multipart: `audio` = the file, `meta` = `{"lang": "en|it", "tokens": [...]}`.
 Tokens are the book's words split at whitespace, in order; the sync file refers to their indexes.
 
+**In pieces** (so a send that stops goes on from where it stopped; apps from 0.2.0):
+
+- `POST /v1/uploads` with `{"size": <bytes>, "name": "book.m4b"}` → `{"id", "size", "received": 0}`. `413` over the
+  largest audiobook the server takes. The name gives only the kind of audio.
+- `PUT /v1/uploads/{id}?offset=N`, the body the next bytes (up to 16 MB) → `{"id", "size", "received"}`. A piece
+  must start where the file ends: otherwise `409`, and `GET` says where. `400` past the end of the file.
+- `GET /v1/uploads/{id}` → `{"id", "size", "received"}`: after a lost connection, send from `received`.
+  `404` when the server does not know the upload (deleted after a week unfinished): start again.
+- `POST /v1/uploads/{id}/job` with the same JSON as `meta` → the sync job, as `POST /v1/jobs` gives it and with the
+  same id for the same book. `409` until every byte has arrived. The upload is then gone.
+
 `POST /v1/jobs/{id}/retext` with `{"lang", "tokens", "title"?, "device"?}` (the same fields as `meta`) → a new
 sync job (as `GET /v1/jobs/{id}`) with the audio and transcript of job `{id}` and these words. For a book whose
 text changed while its audiobook did not (the phone read its PDF again): nothing is sent again, and the server
