@@ -4,17 +4,15 @@ A theme sets the colours of the reader and how the spoken word is marked.
 
 ## Using themes
 
-Themes are chosen in the reader (**Aa → Theme**) or in **Settings → Look**.
+In the reader (**Aa → Theme**) or in **Settings → Look**:
 
-- **Pick a theme**: tap its preview. Each preview shows the theme's own colours.
+- **Pick a theme**: tap its preview.
 - **Light or dark**: under **Appearance**, **Auto** follows the phone; **Light** and **Dark** keep one.
-- **Add a theme**: tap **Import theme file** and choose a `.json` or `.rtheme` file (see below).
+- **Add a theme**: tap **Import theme file** and choose a `.json` or `.rtheme` file.
 - **Remove a theme you added**: press and hold its preview, or select it and tap
-  **Remove the theme**. The themes that come with the app cannot be removed.
+  **Remove the theme**. Built-in themes cannot be removed.
 
 ## Writing a theme
-
-A theme is a small text file. It holds colours and the highlight style, nothing else.
 
 ```json
 {
@@ -26,13 +24,12 @@ A theme is a small text file. It holds colours and the highlight style, nothing 
 }
 ```
 
-A complete example, with every colour, is in [`themes/lavender-night.json`](themes/lavender-night.json):
-copy it, change the name and the colours, and import it.
+Start from [`themes/lavender-night.json`](themes/lavender-night.json), which has every colour.
 
 | Field | Meaning |
 |---|---|
 | `name` | Required. Shown under the preview. Importing a theme with the same name replaces the earlier one. |
-| `light`, `dark` | The colours for light and for dark. At least one; if one is missing, the other is used for both. |
+| `light`, `dark` | At least one; if one is missing, the other is used for both. |
 | `highlight.style` | How the spoken word is marked: `fill` (the default), `underline`, `outline`, or `text` (the word changes colour). |
 | `highlight.radius` | How round the corners of `fill` and `outline` are. The default is nearly square. |
 | `format` | `"raccontami-theme"`. Any other value is refused. |
@@ -40,15 +37,15 @@ copy it, change the name and the colours, and import it.
 
 ### Colours
 
-Colours are written `#RRGGBB`, or `#RRGGBBAA` to make them see-through (the last two digits, as in
-CSS). Every colour is optional: one that is missing is taken from the built-in theme Alessandrite.
+`#RRGGBB`, or `#RRGGBBAA` to make them see-through, as in CSS. A missing colour is taken from the built-in
+theme Alessandrite.
 
 | Colour | Used for |
 |---|---|
 | `page` | The background of the text. |
 | `text` | The text of the book. |
 | `accent` | The play button, progress, selected items, and the `underline` and `outline` highlight. |
-| `highlight` | The background of the spoken word with the `fill` style. Make it see-through. |
+| `highlight` | The background of the spoken word with the `fill` style. |
 | `surface` | Panels and sheets. |
 | `raised` | Buttons, chips, the part of the progress bar not yet played. |
 | `line` | Thin borders. |
@@ -61,4 +58,4 @@ CSS). Every colour is optional: one that is missing is taken from the built-in t
 
 - The first four colours do most of the work: start with `page`, `text`, `accent` and `highlight`.
 - Keep `highlight` see-through (last two digits between `2E` and `47`), so the word stays readable under it.
-- If the theme has both `light` and `dark`, look at it in both: **Aa → Appearance**.
+- Look at the theme in both light and dark: **Aa → Appearance**.

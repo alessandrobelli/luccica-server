@@ -3,10 +3,8 @@ title: A first narration
 description: A Python script that connects to a server, narrates a text and saves the audio with its sync file.
 ---
 
-This script uses only Python's standard library (3.9 or newer). It connects to a server, checks its
-certificate with the reader, sends a text to narrate, waits, and saves the audio and the
-[sync file](/raccontami-server/guides/sync-file/). Put the server's address and token at the top,
-then run `python narrate.py story.txt`.
+Put the server's address and token at the top, then run `python narrate.py story.txt` (Python 3.9 or
+newer, nothing to install).
 
 ```python
 """Narrates a text file with a Raccontami server: narration.m4a and narration.json."""
@@ -140,14 +138,10 @@ if __name__ == "__main__":
     main(sys.argv[1])
 ```
 
-Running it twice with the same text gives the same job: the second run finds it done and only
-downloads it.
+The same text gives the same job, so a second run only downloads it.
 
 ## Next steps
 
-- **Listen before the end.** For a long text, download the latest part while the job runs: see
-  [Listening before the end](/raccontami-server/guides/jobs/#listening-before-the-end).
-- **Sync an audiobook instead.** `POST /v1/jobs` takes the audio file and the tokens as a multipart
-  form; the rest is the same. See [Jobs](/raccontami-server/guides/jobs/).
-- **Keep the pin.** A real app asks for the code once, when the reader adds the server, and saves
-  the pin with the address and the token.
+- [Listen before the end](/raccontami-server/guides/jobs/#listening-before-the-end) of a long narration.
+- [Sync an audiobook](/raccontami-server/guides/jobs/#sending) instead.
+- In a real app, ask for the code once and save the pin with the address and the token.
