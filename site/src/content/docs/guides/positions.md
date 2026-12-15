@@ -30,11 +30,24 @@ PUT /v1/positions/<key>
 
 The server keeps the position only when it is newer (`at`) than the one it has. Either way it
 answers with the newest position it knows, which may be another device's: compare `device` with
-your own to tell.
+your own to tell. An `at` ahead of the server's clock is kept as the server's time, so that a device whose
+clock is fast does not win over the others for hours.
 
 ## Asking where the reader is
 
 `GET /v1/positions/<key>` answers with the newest position, or `404` when the server has none for
 this book yet. A `404` here is normal, not an error to show.
+
+Beside the newest position, the answer lists in `places` the last place of each device, newest first
+(at most 10), so your app can offer "where the phone was" after a quick look on the tablet.
+
+`GET /v1/positions` answers with every book at once, by key, for a screen that lists them:
+
+```json
+{"books": {"<key>": {"token": 1234, "at": 1765650000000, "device": "pixel-8-a1b2", "name": "Anna's phone",
+                     "places": [{"token": 1234, "at": 1765650000000, "device": "pixel-8-a1b2", "name": "Anna's phone"}]}}}
+```
+
+The list and `places` came after server 0.5.0.
 
 The server keeps the positions of the 2,000 most recently read books.

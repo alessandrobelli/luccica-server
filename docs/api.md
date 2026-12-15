@@ -152,7 +152,14 @@ The position is a word of the text (its token number), not a time in the audio.
 
 - `PUT /v1/positions/<key>` with `{"token": 1234, "at": <epoch ms>, "device": "<id>", "name": "<shown name>"}`:
   kept if newer than what the server has. Answers with the newest position known, which may be another device's.
+  An `at` ahead of the server's clock is kept as the server's time, so the answer may carry another `at` than was sent.
 - `GET /v1/positions/<key>`: the newest position, or 404 when the server has none for this book.
+- `GET /v1/positions` → `{"books": {"<key>": <position>, ...}}`: every book at once, for the app's shelf. Servers up to
+  0.5.0 answer `404` or `405`; the app then asks book by book when a story opens.
+
+A position is `{"token", "at", "device", "name", "places"}`. `places` is the last place of each device in that book, newest
+first and at most 10, each `{"token", "at", "device", "name"}`: a place that is not the newest of the book is still kept
+there. Servers up to 0.5.0 send no `places`.
 
 ## Phone models
 
