@@ -1216,6 +1216,12 @@ def job_status(job_id: str):
 positions = Positions(DATA / "positions.json")
 
 
+@app.get("/v1/positions", dependencies=[Depends(auth)], tags=["Reading positions"], summary="Where the reader is in every book",
+         responses=apidoc.answers(apidoc.Positions))
+def all_positions():
+    return {"books": positions.all()}
+
+
 @app.get("/v1/positions/{key}", dependencies=[Depends(auth)], tags=["Reading positions"], summary="Where the reader is in a book",
          responses=apidoc.answers(apidoc.Position, {404: "No position for this book yet"}))
 def get_position(key: str):

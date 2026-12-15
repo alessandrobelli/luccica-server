@@ -158,11 +158,19 @@ class PositionIn(_Doc):
                                 examples=["Anna's phone"])
 
 
-class Position(_Doc):
+class Place(_Doc):
     token: int
     at: int
     device: str
     name: str
+
+
+class Position(Place):
+    places: list[Place] = Field(description="The last place of each device in this book, newest first; at most 10.")
+
+
+class Positions(_Doc):
+    books: dict[str, Position] = Field(description="Every book the server knows a position of, by its key.")
 
 
 class GpuShare(_Doc):
@@ -191,7 +199,7 @@ NEVER_NULL = ("SyncMeta", "Narration", "PositionIn", "RemoveLanguage", "AddLangu
 SERVERS = [{"url": "https://192.168.1.20:8765", "description": "An example: the address in the server's window"}]
 
 MODELS = [Error, Hello, Voice, Health, Partial, Job, SyncMeta, SyncUpload, Narration, AudioGap, TextGap, Correction,
-          SyncFile, PositionIn, Position, GpuShare, RemoveLanguage, AddLanguage, Message, Deleted]
+          SyncFile, PositionIn, Place, Position, Positions, GpuShare, RemoveLanguage, AddLanguage, Message, Deleted]
 
 
 def body(model: type[BaseModel], media: str = "application/json", required: bool = True) -> dict:

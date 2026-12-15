@@ -6,6 +6,9 @@ so the same book on two devices has the same key without the server knowing the 
 The position is a word of the text, not a time in the audio: each device finds the moment in
 its own audio, and a story without audio works too.
 
+Beside the newest place, a book keeps the last place of each device ("places", newest first), so a
+quick look on the tablet does not lose where the phone was.
+
 Everything is one small JSON file in the data folder, written whole each time.
 """
 
@@ -13,37 +16,60 @@ from __future__ import annotations
 
 import re
 import threading
+import time
 from pathlib import Path
 
 from .jsonfile import read_json, write_json
 
 KEY = re.compile(r"^[0-9a-f]{16,64}$")
 MAX_BOOKS = 2000  # the oldest are dropped beyond this
+MAX_DEVICES = 10  # places kept per book; the oldest are dropped beyond this
 MAX_NAME = 60
 
 
 class Positions:
-    def __init__(self, file: Path):
+    def __init__(self, file: Path, clock=lambda: int(time.time() * 1000)):
         self.file = file
+        self.clock = clock  # the server's time, in milliseconds since 1970
         self.lock = threading.Lock()
         data = read_json(file)
         self.books: dict[str, dict] = data if isinstance(data, dict) else {}
 
     def get(self, key: str) -> dict | None:
         with self.lock:
-            return self.books.get(key)
+            known = self.books.get(key)
+            return None if known is None else _with_places(known)
+
+    def all(self) -> dict[str, dict]:
+        """Every book, for a device that shows them together."""
+        with self.lock:
+            return {key: _with_places(known) for key, known in self.books.items()}
 
     def put(self, key: str, token: int, at: int, device: str, name: str = "") -> dict:
-        """Keeps the position if it is newer than the one known; returns the one kept."""
+        """Keeps the position if it is newer than the one known; returns the one kept.
+        An older one is still kept as the last place of its own device."""
+        at = min(at, self.clock())  # a device whose clock is ahead would win until the others' time caught up
         with self.lock:
             known = self.books.get(key)
-            if known is None or at > known.get("at", 0):
-                self.books[key] = {"token": token, "at": at, "device": device, "name": name}
+            places = _with_places(known)["places"] if known else []
+            mine = next((p for p in places if p["device"] == device), None)
+            if mine is None or at > mine["at"]:
+                place = {"token": token, "at": at, "device": device, "name": name}
+                places = sorted([place] + [p for p in places if p is not mine], key=lambda p: p["at"], reverse=True)[:MAX_DEVICES]
+                newest = place if known is None or at > known.get("at", 0) else {k: known[k] for k in place}
+                self.books[key] = {**newest, "places": places}
                 if len(self.books) > MAX_BOOKS:
                     for old in sorted(self.books, key=lambda k: self.books[k].get("at", 0))[:len(self.books) - MAX_BOOKS]:
                         del self.books[old]
                 write_json(self.file, self.books)
-            return self.books[key]
+            return _with_places(self.books[key])
+
+
+def _with_places(book: dict) -> dict:
+    """A book's entry with its places: one written before they were kept has only its newest."""
+    if "places" in book:
+        return book
+    return {**book, "places": [{"token": book["token"], "at": book["at"], "device": book["device"], "name": book.get("name", "")}]}
 
 
 def valid(key: str, body) -> tuple[int, int, str, str] | None:

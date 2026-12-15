@@ -1342,6 +1342,37 @@
         }
       }
     },
+    "/v1/positions": {
+      "get": {
+        "tags": [
+          "Reading positions"
+        ],
+        "summary": "Where the reader is in every book",
+        "operationId": "all_positions",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Positions"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/positions/{key}": {
       "get": {
         "tags": [
@@ -2319,7 +2350,7 @@
         "title": "PositionIn",
         "type": "object"
       },
-      "Position": {
+      "Place": {
         "properties": {
           "token": {
             "type": "integer"
@@ -2340,7 +2371,55 @@
           "device",
           "name"
         ],
+        "title": "Place",
+        "type": "object"
+      },
+      "Position": {
+        "properties": {
+          "token": {
+            "type": "integer"
+          },
+          "at": {
+            "type": "integer"
+          },
+          "device": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "places": {
+            "description": "The last place of each device in this book, newest first; at most 10.",
+            "items": {
+              "$ref": "#/components/schemas/Place"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "token",
+          "at",
+          "device",
+          "name",
+          "places"
+        ],
         "title": "Position",
+        "type": "object"
+      },
+      "Positions": {
+        "properties": {
+          "books": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Position"
+            },
+            "description": "Every book the server knows a position of, by its key.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "books"
+        ],
+        "title": "Positions",
         "type": "object"
       },
       "GpuShare": {
