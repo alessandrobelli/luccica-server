@@ -118,6 +118,10 @@ class UnfinishedTest(unittest.TestCase):
         u.write_label(d, "x", "SM-S931B")
         self.assertEqual("SM-S931B", u.facts(d, "narrate")["device"])
 
+    def test_the_language_is_told_by_its_code_too(self):
+        d, _ = self.job("n1", state="running", kind="narrate")
+        self.assertEqual("it", u.facts(d, "narrate")["lang"])
+
     def test_a_name_that_is_not_text_is_not_kept(self):
         d, _ = self.job("n1", state="running", kind="narrate")
         u.write_label(d, {"a": 1}, None)

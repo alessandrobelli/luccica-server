@@ -202,7 +202,9 @@ so listening can start within minutes.
 
 A finished sync keeps the audiobook. A narration keeps about 30 MB per hour, and needs about 200–350 MB
 per hour while it is made. The phone has its own copy once it has downloaded a story, so you can delete
-those jobs on the page, under **Finished**.
+a book on the page, under **Books on this computer**, which lists them with the space each takes, largest
+first. A book that is also in the library (`RACCONTAMI_LIBRARY`) is listed once, and deleting it deletes both
+copies: its audio is one file for both.
 
 ### Updating
 
@@ -367,6 +369,7 @@ files: the installer rewrites them.
 | `RACCONTAMI_FIRST_PART_S` | 600 | maximum length of a narration's first part, in seconds |
 | `RACCONTAMI_HOME` | `~/raccontami` | home folder for everything below (set where the server is started, not in the file) |
 | `RACCONTAMI_DATA` | `<home>/server-data` | jobs, token, log, voices.json |
+| `RACCONTAMI_LIBRARY` | `<data>/library` | the copies of finished stories kept for your other phones (needs an app that sends them); `0`: keep none |
 | `RACCONTAMI_MODELS` | `<home>/models` | [downloaded models](#where-the-models-are). When not set, a set `HF_HOME` or `TORCH_HOME` keeps theirs |
 | `RACCONTAMI_ONNX` | `<home>/onnx` | phone models |
 | `RACCONTAMI_TTS` | `<home>/tts` | voice environments `env-a` (VoxCPM2), `env-c` (Qwen3-TTS) |

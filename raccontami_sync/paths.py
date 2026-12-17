@@ -2,6 +2,7 @@
 (RACCONTAMI_HOME, default ~/raccontami); each part can also be moved alone.
 
   <home>/server-data   jobs, token.txt, server.log, voices.json   RACCONTAMI_DATA
+  <home>/server-data/library   the stories kept for other phones    RACCONTAMI_LIBRARY (library.py)
   <home>/models        downloaded models (Hugging Face, Whisper)   RACCONTAMI_MODELS
   <home>/onnx          phone models served to the app               RACCONTAMI_ONNX
   <home>/tts           voice environments (env-a, env-c) + cache    RACCONTAMI_TTS

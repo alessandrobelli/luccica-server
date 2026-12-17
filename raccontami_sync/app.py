@@ -61,12 +61,15 @@ logging.getLogger("torch.distributed.elastic.multiprocessing.redirects").setLeve
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request, UploadFile  # noqa: E402
 from starlette.concurrency import run_in_threadpool  # noqa: E402
+from starlette.requests import ClientDisconnect  # noqa: E402
+from starlette.responses import JSONResponse, Response  # noqa: E402
 
-from . import aligners, apidoc, awake, banner, cleanup, connect_window, desktopwindow, envs, gpu_share, langmanage, languages, narrate, paths, pipeline, retext, serverwindow, settings, single, tray, unfinished  # noqa: E402
+from . import aligners, apidoc, awake, banner, books, cleanup, connect_window, desktopwindow, envs, gpu_share, langmanage, languages, narrate, paths, pipeline, retext, serverwindow, settings, single, tray, unfinished  # noqa: E402
 from .gate import Gate  # noqa: E402
 from .jobform import read_job_form  # noqa: E402
 from .uploads import UploadError, Uploads  # noqa: E402
 from .jsonfile import read_json, write_json  # noqa: E402
+from .library import Library, LibraryError, folder as library_folder  # noqa: E402
 from .positions import Positions, valid as valid_position  # noqa: E402
 from .version import LATEST, REPORT, VERSION  # noqa: E402
 
@@ -453,6 +456,11 @@ async def _lifespan(_app):
     _load_existing()
     if gone := uploads.cleanup(UPLOAD_MAX_AGE_S):
         log(f"{gone} unfinished upload(s) from over a week ago deleted")
+    try:
+        if library and (gone := library.cleanup(UPLOAD_MAX_AGE_S)):
+            log(f"{gone} file(s) in the library that no story uses deleted")
+    except OSError as e:  # a drive that went away: the server starts, the library tries again at the next start
+        log(f"the library could not be cleaned up: {e}")
     threading.Thread(target=_worker, daemon=True).start()
     threading.Thread(target=_narration_worker, daemon=True).start()
     import torch
@@ -567,6 +575,8 @@ def health():
             "latestUrl": None if narrate.PACKAGED else LATEST,
             "updatesBySelf": narrate.PACKAGED,
             "reportUrl": REPORT,  # the page's "Report a problem"
+            # absent when it is turned off: the app then offers nothing of it
+            **({"library": {"version": 1, **library.summary(), "maxFileBytes": MAX_UPLOAD}} if library else {}),
             "queue": work.qsize(), "languages": sorted(pipeline.ALIGN_MODELS),
             "narration": {lang: v.get("label", v["engine"]) for lang, v in narrate.voices(DATA).items()},
             # the voices a narrator can be given, per language (none: one voice only)
@@ -591,7 +601,10 @@ def _outdated(j: JobState) -> bool:
           responses=apidoc.answers(apidoc.Job, {400: "meta does not fit, or the server does not have the language"}))
 async def create_job(request: Request):
     # read here, not with File/Form: a long book's meta is over Starlette's 1 MB per field
-    audio, meta = await read_job_form(request, meta_limit=MAX_BODY)
+    try:
+        audio, meta = await read_job_form(request, meta_limit=MAX_BODY)
+    except ClientDisconnect:
+        return _hung_up()
     try:
         return await run_in_threadpool(_create_job, audio, meta)
     finally:
@@ -659,12 +672,19 @@ def _job_from_file(tmp: Path, h, suffix: str, m: dict, lang: str, tokens: list[s
 
 # ---- audiobooks sent in pieces: a send that stops goes on from where it stopped (uploads.py)
 
+def _hung_up() -> Response:
+    """The phone went away in the middle of its body (Wi-Fi lost, app closed): an ordinary event, nothing was kept and
+    nobody is left to answer. The 499 only ends the request properly, so that the server prints no traceback."""
+    return Response(status_code=499)
+
+
 def _upload_error(e: UploadError):
     return HTTPException(status_code=e.status, detail=str(e))
 
 
 @app.post("/v1/uploads", dependencies=[Depends(auth)], tags=["Jobs"], summary="Start sending an audiobook in pieces",
-          responses=apidoc.answers(None, {400: "size is missing or not a number", 413: "The file is larger than the server takes"}))
+          responses=apidoc.answers(None, {400: "size is missing or not a number", 413: "The file is larger than the server takes",
+                                         507: "The file is larger than the free space of the server's drive"}))
 def start_upload(body: dict = Body(...)):
     try:
         return uploads.start(body.get("size"), str(body.get("name") or ""))
@@ -683,9 +703,13 @@ def upload_status(upload_id: str):
 
 @app.put("/v1/uploads/{upload_id}", dependencies=[Depends(auth)], tags=["Jobs"], summary="Send the next piece",
          responses=apidoc.answers(None, {404: "The server does not know the upload", 409: "The piece does not start where the file ends",
-                                         400: "The piece goes past the end", 413: "The piece is too large"}))
+                                         400: "The piece goes past the end", 413: "The piece is too large",
+                                         507: "The drive is full: free space, then send this piece again"}))
 async def upload_piece(upload_id: str, offset: int, request: Request):
-    piece = await request.body()
+    try:
+        piece = await request.body()
+    except ClientDisconnect:
+        return _hung_up()
     try:
         return await run_in_threadpool(uploads.append, upload_id, offset, piece)
     except UploadError as e:
@@ -1155,6 +1179,13 @@ def add_language(code: str, body: dict = Body(default={})):
     return {"adding": code}
 
 
+def _facts(j: JobState) -> dict:
+    if j.about is None:  # read once: it takes the whole text of the book
+        j.facts = unfinished.facts(j.dir, j.kind)
+        j.about = unfinished.about(j.dir, j.kind, j.facts)
+    return j.facts
+
+
 @app.get("/v1/jobs", dependencies=[Depends(auth)], tags=["Server page"], summary="Every job, with details for the page")
 def list_jobs():
     """Every job the server knows, for its own page: what the phone sees of each, what it is in words,
@@ -1162,10 +1193,7 @@ def list_jobs():
     out = []
     now = time.monotonic()
     for j in list(jobs.values()):
-        if j.about is None:  # read once: it takes the whole text of the book
-            j.facts = unfinished.facts(j.dir, j.kind)
-            j.about = unfinished.about(j.dir, j.kind, j.facts)
-        details = dict(j.facts)
+        details = dict(_facts(j))
         if j.kind == "narrate":
             if j.pieces_total is None:
                 j.pieces_total = unfinished.pieces_total(j.dir)
@@ -1191,6 +1219,16 @@ def list_jobs():
                             "delete": unfinished.can_delete(status)}})
     order = {"running": 0, "queued": 1, unfinished.HELD: 2, "failed": 3, "done": 4}
     return sorted(out, key=lambda v: order.get(v["state"], 5))
+
+
+@app.get("/v1/books", dependencies=[Depends(auth)], tags=["Server page"], summary="The books kept on this computer, and the space each takes",
+         responses=apidoc.answers(apidoc.Books))
+def list_books():
+    """Finished jobs and the stories of the library, each book once, largest first. A job and a story that share
+    their audio are one book: deleting it means deleting both (see books.py)."""
+    done = [(j.id, j.kind, _facts(j), j.dir) for j in list(jobs.values()) if j.state == "done"]
+    found = books.shelf(library.folders() if library else [], done)
+    return {"books": found, "bytes": sum(b["bytes"] for b in found)}
 
 
 @app.get("/", include_in_schema=False)
@@ -1239,6 +1277,127 @@ def put_position(key: str, body: dict = Body(...)):
     if given is None:
         raise HTTPException(status_code=400, detail="body must be JSON with token, at and device; the key is the book's hash")
     return positions.put(key, *given)  # the newest known, which may be another device's
+
+
+# ---- the library: a copy of each finished story, for another phone (library.py)
+
+def _open_library() -> Library | None:
+    where = library_folder(os.environ, DATA)
+    if where is None:
+        return None
+    try:
+        return Library(where)
+    except OSError as e:  # a drive that is not plugged in must not stop the syncs and narrations
+        log(f"the library is off: its folder {where} cannot be used ({e})")
+        return None
+
+
+library = _open_library()
+
+
+def _library() -> Library:
+    if library is None:
+        raise LibraryError(404, "This server keeps no library.")
+    return library
+
+
+@app.exception_handler(LibraryError)
+def _library_error(_request, e: LibraryError):
+    return JSONResponse({"detail": str(e), **e.extra}, status_code=e.status)
+
+
+def _with_position(story: dict) -> dict:
+    position = positions.get(story["textKey"])
+    return {**story, "position": position} if position else story
+
+
+def _job_audio(job_id: str) -> Path:
+    """The audio of a finished job: the audiobook the phone sent, or the narration made from its text."""
+    j = jobs.get(job_id)
+    if j is None:
+        raise LibraryError(404, "The server does not have this job: send the audio.")
+    if j.state != "done":
+        raise LibraryError(409, "The server has not finished this job yet.")
+    audio = j.dir / "audio.m4a" if j.kind == "narrate" else next(j.dir.glob("audio.*"), None)
+    if audio is None or not audio.is_file():
+        raise LibraryError(404, "The server no longer has the audio of this job: send the audio.")
+    return audio
+
+
+@app.get("/v1/library", dependencies=[Depends(auth)], tags=["Library"], summary="Every story the server keeps",
+         responses=apidoc.answers(apidoc.Shelf, {404: "This server keeps no library"}))
+def list_library():
+    kept = _library()
+    size = kept.summary()
+    return {"stories": [_with_position(s) for s in kept.stories()], "gone": kept.marks(),
+            "bytes": size["bytes"], "freeBytes": size["freeBytes"]}
+
+
+@app.get("/v1/library/{story_id}", dependencies=[Depends(auth)], tags=["Library"], summary="One story's manifest",
+         responses=apidoc.answers(apidoc.StoryWithPosition, {404: "Unknown story", 410: "Deleted: `gone` has the mark"}))
+def get_story(story_id: str):
+    return _with_position(_library().get(story_id))
+
+
+@app.put("/v1/library/{story_id}", dependencies=[Depends(auth)], tags=["Library"], summary="Keep a story, or its newest change",
+         openapi_extra=apidoc.body(apidoc.Story),
+         responses=apidoc.answers(apidoc.KeptStory, {400: "The manifest does not fit",
+                                                     409: "Files are missing: `missing` names them. Send them, then the manifest again",
+                                                     410: "Deleted since: `gone` has the mark", 507: "The drive is full"}))
+def put_story(story_id: str, body: dict = Body(...)):
+    answer = _library().put(story_id, body)
+    if answer["kept"] == "yours":
+        log(f"library: story {story_id} kept, {sum(f['bytes'] for f in answer['story']['files'].values()) / 1e6:.0f} MB")
+    return answer
+
+
+@app.delete("/v1/library/{story_id}", dependencies=[Depends(auth)], tags=["Library"], summary="Delete a story from the library",
+            responses=apidoc.answers(apidoc.GoneStory, {400: "where, at or device does not fit", 404: "The server never had it",
+                                                        409: "Changed after `at`, so it stays: `story` has it"}))
+def delete_story(story_id: str, where: str, device: str, at: int | None = None, deviceName: str = ""):  # noqa: N803  the name in the address
+    mark = _library().remove(story_id, where, at, device, deviceName)
+    log(f"library: story {story_id} deleted ({where})")
+    return {"gone": mark}
+
+
+@app.post("/v1/library/{story_id}/files/{sha256}", dependencies=[Depends(auth)], tags=["Library"],
+          summary="Give a story one of its files", openapi_extra=apidoc.body(apidoc.FileSource),
+          responses=apidoc.answers(apidoc.StoredFile, {400: "The body names neither an upload nor a job",
+                                                       404: "The upload, or the job's audio, is not there",
+                                                       409: "The upload or the job is not finished",
+                                                       422: "The bytes have another hash: send them again", 507: "The drive is full"}))
+def attach_file(story_id: str, sha256: str, body: dict = Body(...)):
+    """The file is a finished upload, or the audio of a finished job, which then does not have to be sent."""
+    kept = _library()
+    upload, job = body.get("upload"), body.get("job")
+    if isinstance(job, str):
+        return kept.attach(story_id, sha256, _job_audio(job))
+    if not isinstance(upload, str):
+        raise HTTPException(status_code=400, detail="body must be JSON with upload or job")
+    try:
+        part = uploads.complete_file(upload)
+    except UploadError as e:
+        if e.status == 404 and kept.has(story_id, sha256):  # asked again: the answer was lost on the way
+            return kept.attach(story_id, sha256, Path(upload))
+        raise _upload_error(e)
+    try:
+        stored = kept.attach(story_id, sha256, part)
+    except LibraryError as e:
+        if e.status == 422:  # these bytes are of no use to anybody
+            uploads.remove(upload)
+        raise
+    uploads.remove(upload)
+    return stored
+
+
+@app.get("/v1/library/{story_id}/files/{sha256}", dependencies=[Depends(auth)], tags=["Library"], summary="Download a story's file",
+         responses=apidoc.answers({"type": "string", "format": "binary"}, {404: "The story does not have this file now"},
+                                  media="application/octet-stream"))
+def library_file(story_id: str, sha256: str):
+    """Answers `Range: bytes=N-` with `206`, so a download that stopped goes on from there."""
+    from fastapi.responses import FileResponse
+
+    return FileResponse(_library().file(story_id, sha256), media_type="application/octet-stream")
 
 
 # ---- on-phone sync models (made by server/onnx/export_ctc.py)

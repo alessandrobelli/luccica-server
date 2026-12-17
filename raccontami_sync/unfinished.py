@@ -67,7 +67,7 @@ _CAUSES = (
     ("memory", ("out of memory",), "The graphics card ran out of memory. Close what else is using it (a game, another "
                          "AI program) and continue; on a card under 12 GB, set RACCONTAMI_ONE_JOB=1 in settings.txt."),
     ("disk", ("no space left on device", "errno 28", "not enough space on the disk"),
-     "The disk is full. Delete finished jobs below, or free space on the drive, then continue."),
+     "The disk is full. Delete books below, or free space on the drive, then continue."),
     ("audio", ("failed to load audio", "invalid data found when processing input"),
      "The audio file could not be read. Try it in a player; if it plays, convert it to MP3 or M4A and send it again."),
     ("driver", ("cuda error", "no kernel image is available", "found no nvidia driver", "cuda driver"),
@@ -85,7 +85,7 @@ _FOR_PHONE = {
     "memory": "The server's graphics card ran out of memory. Close what else is using it on that computer (a game, "
               "another AI program), then tap Retry. On a card under 12 GB, set RACCONTAMI_ONE_JOB=1 in the "
               "server's settings.txt.",
-    "disk": "The server's disk is full. Delete finished jobs on the server's page, or free space on its drive, then tap Retry.",
+    "disk": "The server's disk is full. Delete books on the server's page, or free space on its drive, then tap Retry.",
     "audio": "The server could not read the audio file. Try it in a player; if it plays, convert it to MP3 or M4A and "
              "add the story again.",
     "driver": "The server's graphics card or its driver did not answer. Update the NVIDIA driver, restart that "
@@ -191,6 +191,7 @@ def facts(job: Path, kind: str) -> dict:
     tokens = meta.get("tokens") if isinstance(meta.get("tokens"), list) else []
     out = {"title": label.get("title") if isinstance(label.get("title"), str) else None,
            "device": label.get("device") if isinstance(label.get("device"), str) else None,
+           "lang": meta["lang"] if isinstance(meta.get("lang"), str) and meta["lang"] else None,
            "language": languages.name(meta.get("lang")) if meta.get("lang") else "unknown language",
            "words": len(tokens)}
     try:

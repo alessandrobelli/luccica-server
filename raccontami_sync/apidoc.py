@@ -24,6 +24,7 @@ TAGS = [
     {"name": "Narrate a text", "description": "Sending a text to be read aloud, and downloading the audio."},
     {"name": "Jobs", "description": "Following a sync or a narration and getting its sync file."},
     {"name": "Reading positions", "description": "Where a reader stopped, shared between their devices."},
+    {"name": "Library", "description": "A copy of each finished story, so another device gets it without syncing or narrating again."},
     {"name": "Phone models", "description": "Model files for syncing on the phone itself."},
     {"name": "Server page", "description": "Used by the server's own page. Not part of the stable API: they may change."},
 ]
@@ -50,6 +51,14 @@ class Voice(_Doc):
     gender: str
 
 
+class LibrarySize(_Doc):
+    version: int = Field(description="1 at present.")
+    stories: int
+    bytes: int = Field(description="What their files take.")
+    freeBytes: Optional[int] = Field(description="Free space on the library's drive.")
+    maxFileBytes: int = Field(description="The largest file it takes.")
+
+
 class Health(_Doc):
     ok: bool
     version: str
@@ -60,6 +69,7 @@ class Health(_Doc):
     narration: dict[str, str] = Field(description="The languages the server narrates, each with the label of its voice.")
     voices: dict[str, list[Voice]] = Field(
         description="Further voices a narrator can be given, per language. A language missing here has one voice.")
+    library: Optional[LibrarySize] = Field(None, description="Absent when the server keeps no library.")
     freeBytes: Optional[int] = Field(None, description="For the server's page.")
     gpuShare: Optional[int] = Field(None, description="For the server's page.")
     latestUrl: Optional[str] = Field(None, description="For the server's page.")
@@ -173,6 +183,90 @@ class Positions(_Doc):
     books: dict[str, Position] = Field(description="Every book the server knows a position of, by its key.")
 
 
+class StoredFile(_Doc):
+    sha256: str = Field(description="The SHA-256 of its bytes, 64 lowercase hex characters: also its name.")
+    bytes: int
+
+
+class StoryAudio(StoredFile):
+    name: str = Field(description="The file's name on the phone.", examples=["audio.mp3"])
+
+
+class StoryFiles(_Doc):
+    text: StoredFile
+    sync: Optional[StoredFile] = Field(None, description="Its sync file. Required unless the kind is `text`.")
+    audio: Optional[StoryAudio] = Field(None, description="Required unless the kind is `text`.")
+    cover: Optional[StoredFile] = None
+
+
+class Story(_Doc):
+    """A story's manifest. Other fields are kept and given back; at most 1 MB in all."""
+    id: str = Field(description="The story's id from the phone that made it: 8 to 32 lowercase hex characters.", examples=["3fa94c0b12de"])
+    updatedAt: int = Field(gt=0, description="When it was changed, in milliseconds since 1970: the newest change wins. "
+                                             "One ahead of the server's clock is kept as the server's time.", examples=[1795600000000])
+    device: str = Field(min_length=1, max_length=60, description="An id of the device that changed it.")
+    deviceName: Optional[str] = Field(None, max_length=60, description="Its name, to show on the other devices.")
+    title: str = Field(max_length=300)
+    lang: str = Field(examples=["it"])
+    kind: Literal["audiobook", "narration", "text"]
+    createdAt: Optional[int] = None
+    durationMs: Optional[int] = None
+    textKey: Optional[str] = Field(None, description="The key of its reading position. Set by the server from the text's hash.")
+    files: StoryFiles
+
+
+class StoryWithPosition(Story):
+    position: Optional[Position] = Field(None, description="Where the reader is, when the server knows.")
+
+
+class Mark(_Doc):
+    id: str
+    at: int
+    where: Literal["everywhere", "server"] = Field(
+        description="`everywhere`: offer to remove the device's copy. `server`: keep it, and do not send it again unasked.")
+    device: str
+    deviceName: str
+    title: str
+
+
+class Shelf(_Doc):
+    stories: list[StoryWithPosition]
+    gone: list[Mark] = Field(description="The stories that were deleted. One that is in neither list was never here.")
+    bytes: int
+    freeBytes: Optional[int] = None
+
+
+class KeptStory(_Doc):
+    kept: Literal["yours", "server"] = Field(description="`server`: the server's story is as new or newer: take it over.")
+    story: Story
+
+
+class GoneStory(_Doc):
+    gone: Mark
+
+
+class FileSource(_Doc):
+    """One of the two."""
+    upload: Optional[str] = Field(None, description="A finished upload (`POST /v1/uploads`). It is gone afterwards.")
+    job: Optional[str] = Field(None, description="A finished job whose audio it is.")
+
+
+class Book(_Doc):
+    title: Optional[str] = None
+    lang: Optional[str] = None
+    kind: Literal["audiobook", "narration", "text"]
+    device: Optional[str] = Field(None, description="The device that sent it.")
+    stories: list[str] = Field(description="Its ids in the library: the phones that have not got it can fetch it.")
+    jobs: list[str] = Field(description="Its finished jobs: more than one when the audio was synced again with a new text.")
+    bytes: int = Field(description="What it takes on the drive: a file that two of its folders share is counted once.")
+    at: Optional[int] = Field(None, description="When it was last changed, in seconds since 1970.")
+
+
+class Books(_Doc):
+    books: list[Book] = Field(description="Largest first.")
+    bytes: int = Field(description="What they take together.")
+
+
 class GpuShare(_Doc):
     share: int = Field(ge=10, le=100, description="How much of the graphics card the work may take, in %.", examples=[50])
 
@@ -195,11 +289,13 @@ class Deleted(_Doc):
 
 
 # where an optional field is left out rather than null: in requests (the routes refuse null) and in the sync file
-NEVER_NULL = ("SyncMeta", "Narration", "PositionIn", "RemoveLanguage", "AddLanguage", "SyncFile")
+NEVER_NULL = ("SyncMeta", "Narration", "PositionIn", "RemoveLanguage", "AddLanguage", "SyncFile", "Story", "StoryFiles", "FileSource")
 SERVERS = [{"url": "https://192.168.1.20:8765", "description": "An example: the address in the server's window"}]
 
-MODELS = [Error, Hello, Voice, Health, Partial, Job, SyncMeta, SyncUpload, Narration, AudioGap, TextGap, Correction,
-          SyncFile, PositionIn, Place, Position, Positions, GpuShare, RemoveLanguage, AddLanguage, Message, Deleted]
+MODELS = [Error, Hello, Voice, LibrarySize, Health, Partial, Job, SyncMeta, SyncUpload, Narration, AudioGap, TextGap, Correction,
+          SyncFile, PositionIn, Place, Position, Positions,
+          StoredFile, StoryAudio, StoryFiles, Story, StoryWithPosition, Mark, Shelf, KeptStory, GoneStory, FileSource,
+          Book, Books, GpuShare, RemoveLanguage, AddLanguage, Message, Deleted]
 
 
 def body(model: type[BaseModel], media: str = "application/json", required: bool = True) -> dict:

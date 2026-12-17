@@ -30,13 +30,14 @@ few more words for an unreachable server, and keeps waiting. Texts for the phone
 
 `GET /v1/hello` (no token) → `{"app": "raccontami", "name", "version"}`. The app's "Search local network" uses it.
 
-`GET /v1/health` → `{"ok", "version", "name", "gpu", "queue", "languages": ["en","it"], "narration": {"it": "<voice label>", ...}, "voices": {"it": [{"id", "label", "gender"}], ...}, "freeBytes", "gpuShare", "latestUrl", "updatesBySelf", "reportUrl"}`.
+`GET /v1/health` → `{"ok", "version", "name", "gpu", "queue", "languages": ["en","it"], "narration": {"it": "<voice label>", ...}, "voices": {"it": [{"id", "label", "gender"}], ...}, "library": {"version": 1, "stories", "bytes", "freeBytes", "maxFileBytes"}, "freeBytes", "gpuShare", "latestUrl", "updatesBySelf", "reportUrl"}`.
 The app's "Test and save" shows `name`, `gpu` and `queue`.
 
 - `languages`: those the server syncs: `RACCONTAMI_LANGUAGES` (English and Italian when not set) plus any
   `RACCONTAMI_ALIGN_MODEL_<XX>`.
 - `narration`: the voice of each language whose voice model is installed.
 - `voices`: the further voices a narrator can be given, per language. Absent: one voice only.
+- `library`: see Library. Absent: the server keeps none (an older one, or it is turned off).
 - The rest is for the server's own page. `reportUrl` is its "Report a problem" link. In the Windows app
   package, which Windows updates, `latestUrl` is `null` and `updatesBySelf` is `true`: the page shows no version
   check.
@@ -77,9 +78,11 @@ Tokens are the book's words split at whitespace, in order; the sync file refers 
 **In pieces** (apps from 0.2.0), so a send that stops goes on from where it stopped:
 
 - `POST /v1/uploads` with `{"size": <bytes>, "name": "book.m4b"}` → `{"id", "size", "received": 0}`. `413` over the
-  largest audiobook the server takes. The name gives only the kind of audio.
+  largest audiobook the server takes. `507` when the file is larger than the free space on the server's drive: nothing
+  is started. The name gives only the kind of audio.
 - `PUT /v1/uploads/{id}?offset=N`, the body the next bytes (up to 16 MB) → `{"id", "size", "received"}`. `409` when
-  the piece does not start where the file ends, `400` past the end of the file.
+  the piece does not start where the file ends, `400` past the end of the file. `507`: the drive is full
+  (nothing of the piece is kept, so `received` stays as it was: send the same piece again once there is space).
 - `GET /v1/uploads/{id}` → `{"id", "size", "received"}`. `404`: unknown, or deleted after a week unfinished.
 - `POST /v1/uploads/{id}/job` with the same JSON as `meta` → the job, with the same id `POST /v1/jobs` gives. `409`
   until every byte has arrived. The upload is then gone.
@@ -131,6 +134,72 @@ each device, newest first and at most 10, each `{"token", "at", "device", "name"
 
 Servers up to 0.5.0 send no `places` and answer the list with `404` or `405`; the app then asks book by book.
 
+## Library
+
+One lasting copy of each finished story, so another phone can fetch the whole shelf without syncing or narrating
+again. A server has it when `GET /v1/health` answers with `library`; without that field the routes below give `404`.
+
+A story is a manifest and its files. `<id>` is the story's id from the phone that made it (8 to 32 lowercase hex
+characters). Files are named by the SHA-256 of their bytes (64 lowercase hex characters) and are never changed.
+
+```json
+{"id": "3fa94c0b12de", "updatedAt": 1795600000000, "device": "<id>", "deviceName": "Pixel 9",
+ "title": "Il barone rampante", "lang": "it", "createdAt": 1790000000000,
+ "kind": "audiobook",  /* or "narration", "text" */
+ "durationMs": 28800000, "textKey": "<the key of its reading position>",
+ "files": {"text":  {"sha256": "...", "bytes": 412345},
+           "sync":  {"sha256": "...", "bytes": 698211},
+           "audio": {"sha256": "...", "bytes": 412000000, "name": "audio.mp3"},
+           "cover": {"sha256": "...", "bytes": 84512}}}
+```
+
+`text` is required; `sync` and `audio` too, except for the kind `text`, which has neither; `cover` is optional.
+`deviceName`, `createdAt` and `durationMs` are optional. The server sets `textKey` itself, from the hash of the text.
+Other fields are kept and given back, so the app can add its own (at most 1 MB in all, counted as the server keeps it,
+with `textKey`; nested at most 20 levels deep: more is `400`).
+
+**The newest change wins**, by `updatedAt`. One ahead of the server's clock is kept as the server's time, so take over
+the manifest in the answer. To change a story, send an `updatedAt` greater than the last one received, also when the
+phone's clock is behind. A story missing from the server was not deleted for that reason alone: only a mark in `gone`
+says so.
+
+The time the server keeps is never earlier than the last change or delete it knows plus 1 ms, also when its own clock
+was set back, so the newest change is not lost. A phone that sends the same manifest again does not move that time.
+
+**A known limit:** a phone whose clock is ahead, and that sends an old manifest again after it lost the answer, can win
+over a newer change another phone made meanwhile: the server cannot tell it from a new one. An app should send a
+manifest again only when it has not changed since, and take over the manifest in each answer.
+
+- `GET /v1/library` → `{"stories": [<manifest>, ...], "gone": [<mark>, ...], "bytes", "freeBytes"}`. A story also has
+  `position` (see Reading positions) when the server has one for its text.
+- `GET /v1/library/<id>` → the manifest, with `position`. `404` when unknown; `410` with `gone` when deleted.
+- `PUT /v1/library/<id>` with a manifest:
+  - `200` → `{"kept": "yours", "story"}`: it is the story now, and files only the old one had are deleted.
+  - `200` → `{"kept": "server", "story"}`: the server's is as new or newer; take that one.
+  - `409` → `{"detail", "missing": ["audio", "text"]}`: nothing changed; give it these files, then send it again. This
+    also answers the same manifest sent again when a file of the story is gone or cut short on the server's drive.
+  - `410` → `{"detail", "gone"}`: deleted since. A manifest newer than the mark puts the story back.
+  - `400`: it does not fit. `507`: the drive is full. `503`: the library's folder cannot be used now.
+- `POST /v1/library/<id>/files/<sha256>` with `{"upload": "<id>"}` (a finished upload, see Sync an audiobook) or
+  `{"job": "<id>"}` (the audio of a finished sync or narration: nothing has to be sent) → `{"sha256", "bytes"}`. Asking
+  again gives the same answer. `404`: the upload, or the job's audio, is not there. `409`: the upload or the job is not
+  finished. `422`: the bytes have another hash (the upload is then gone: send it again). `507`: the drive is full.
+  A file the story has under that hash but with other bytes (damaged on the drive) is replaced by the new one, so
+  asking again repairs it. A file that no manifest names within a week is deleted.
+- `GET /v1/library/<id>/files/<sha256>` → the bytes. `Range: bytes=N-` gives `206` from byte N, to go on with a download
+  that stopped. `404` after the story changed: read the manifest again. Check the SHA-256 of what came; if it is wrong,
+  attach the file again (`POST` above) and download it again.
+- `DELETE /v1/library/<id>?where=everywhere|server&device=<id>&at=<epoch ms>&deviceName=<name>` → `{"gone": <mark>}`.
+  `everywhere`: other devices should offer to remove their copy. `server`: they keep it and do not send it again by
+  themselves. `at` is when the delete was decided; left out, it is now by the server's clock (the server's page has no
+  clock to trust). It counts as no earlier than the story's own last change, also when the server's clock was set back.
+  `everywhere` after a `server` delete that has a later `at` still makes the mark `everywhere`, with that later `at`.
+  A `server` delete never weakens an `everywhere` mark.
+  `409` with `story` when the story changed after `at`. `404` when the server never had it. The job its
+  audio came from is not deleted.
+
+A mark: `{"id", "at", "where", "device", "deviceName", "title"}`.
+
 ## Phone models
 
 `GET /v1/models` → file names; `GET /v1/models/{name}` → the file (`<model>.int8.onnx`, `<model>.vocab.json`, made
@@ -145,8 +214,15 @@ The app does not need these.
 
 `GET /v1/jobs` → every job, with the raw `error`, plus `about` (what it is, in words), `holding` (a hold was asked
 for and the voice is stopping), `can`: `{"hold": bool, "continue": bool, "delete": bool}`, and `details`: `title`,
-`device`, `language`, `words`, `sent` and `lastWorked` (seconds since 1970) and, for narrations, `beginning`,
+`device`, `lang` (its code), `language` (its name in English), `words`, `sent` and `lastWorked` (seconds since 1970)
+and, for narrations, `beginning`,
 `audioSecondsAbout`, `narrators`, `voices`, `piecesDone`, `piecesTotal` and `audioReadySeconds`.
+
+`GET /v1/books` → `{"books": [...], "bytes"}`: the finished jobs and the stories of the library, each book once, largest
+first. A book is `{"title", "lang", "kind", "device", "stories", "jobs", "bytes", "at"}`: `kind` is `audiobook`,
+`narration` or `text`; `title`, `lang` and `device` may be null; `stories` and `jobs` are the ids to delete to free it
+(`DELETE /v1/library/<id>` and `DELETE /v1/jobs/<id>`). Folders that share their audio are one book, and what they share
+is counted once. `at` is when it was last changed, in seconds since 1970.
 
 `POST /v1/jobs/{id}/hold` → stops a waiting job or a running narration and keeps what it made. A running sync is
 `409`. The answer may still say `running` for a few seconds.

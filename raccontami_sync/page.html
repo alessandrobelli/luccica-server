@@ -93,7 +93,7 @@
   </section>
 
   <section id="content" hidden>
-    <h2 data-t="work">Work</h2>
+    <h2 id="workHead" tabindex="-1" data-t="work">Work</h2>
     <div id="work">
       <div class="card" id="shareCard">
         <div class="row">
@@ -112,12 +112,12 @@
       <div id="jobs"></div>
       <p class="muted" id="none" hidden data-t="none">Nothing to do.</p>
 
-      <h2 id="doneHead" hidden data-t="finished">Finished</h2>
-      <div class="card" id="doneCard" hidden>
-        <p id="doneSummary"></p>
-        <p class="muted small" style="margin-top:6px" data-t="doneNote">The phone has its own copy of a story once it has downloaded it.</p>
-        <div class="row" id="doneAll" style="margin-top:10px" hidden><button id="deleteDone" class="danger" type="button">Delete all</button></div>
-        <details class="more" id="doneMore"><summary>Show them</summary><div id="done"></div></details>
+      <h2 id="booksHead" hidden data-t="booksHead">Books on this computer</h2>
+      <div class="card" id="booksCard" hidden>
+        <p id="booksSummary"></p>
+        <p class="muted small" style="margin-top:6px" data-t="booksNote">A phone has its own copy of a story once it has downloaded it.</p>
+        <div class="row" id="booksAll" style="margin-top:10px" hidden><button id="deleteBooks" class="danger" type="button">Delete all</button></div>
+        <details class="more" id="booksMore" open><summary data-t="bookList">The list</summary><div id="books"></div></details>
       </div>
     </div>
 
@@ -166,8 +166,8 @@ const TEXTS = {
     badToken: "The server does not accept this token.", answered: "The server answered {0}",
     work: "Work", holdAll: "Put everything on hold", continueAll: "Continue what is on hold",
     none: "Nothing to do: no story is waiting or being worked on. Send one from the app: create a story there and choose to sync or narrate it on this server.",
-    finished: "Finished", thisServer: "Server", forget: "Forget the token in this browser",
-    doneNote: "The phone has its own copy of a story once it has downloaded it. A job kept here is answered at once if the same story is sent again; deleted, it would be worked on again.",
+    booksHead: "Books on this computer", thisServer: "Server", forget: "Forget the token in this browser",
+    booksNote: "A phone has its own copy of a story once it has downloaded it. A book kept here is answered at once if the same story is sent again; deleted, it would be worked on again.",
     left1: "about a minute left", leftMin: "about {0} min left", leftH: "about {0} h {1} min left",
     min: "{0} min", hmin: "{0} h {1} min",
     stage_decode: "reading the audio", stage_transcribe: "listening", stage_match: "matching the text",
@@ -191,14 +191,17 @@ const TEXTS = {
     fVoices: "Voices", voicesMany: "{0} narrators told by {1} voices", voiceOne: "one voice",
     fPieces: "Pieces of audio", fSent: "Sent", sentFrom: "{0}, from {1}", fLast: "Last worked on", fDisk: "On disk", fError: "Error",
     lang_English: "English", lang_Italian: "Italian",
-    done1: "1 finished job is kept on this computer", doneN: "{0} finished jobs are kept on this computer", taking: ", taking {0}.",
-    showIt: "Show it", showThem: "Show them", narration: "Narration", sync: "Sync", finishedAt: "finished {0}",
-    confirmDoneNarr: "Delete the finished narration “{0}” from this computer?\n\nThe story stays on the phone if the phone has already downloaded it. If it has not, it has to be sent again from the app, and the work is done again.\n\nThis cannot be undone.",
-    confirmDoneSync: "Delete the finished sync “{0}” from this computer?\n\nThe story stays on the phone if the phone has already downloaded it. If it has not, it has to be sent again from the app, and the work is done again.\n\nThis cannot be undone.",
+    books1: "1 book is kept on this computer", booksN: "{0} books are kept on this computer", taking: ", taking {0}.",
+    bookList: "The list", narration: "Narration", audiobook: "Audiobook", textOnly: "Text", fromDevice: "from {0}",
+    fetchable: "other phones can fetch it",
+    confirmBook: "Delete “{0}” from this computer? This frees {1}.\n\nIt stays on a phone that has already downloaded it. A phone that has not has to send it again from the app, and the work is done again.",
+    confirmInLibrary: "It is also kept here for your other phones: they can no longer fetch it from this computer.",
+    confirmEnd: "This cannot be undone.",
     deleteAll: "Delete all {0}",
     shareTitle: "Graphics card", shareFull: "Full speed", shareHalf: "Half", shareQuarter: "A quarter", shareNow: "now {0} %",
     shareNote: "Less leaves the computer usable while it works: the work pauses between its steps and takes longer. It applies at once, also to what is running, until the server stops.",
-    confirmDoneAll: "Delete all {0} finished jobs from this computer ({1})?\n\nA story stays on the phone if the phone has already downloaded it. If it has not, it has to be sent again from the app, and the work is done again.\n\nThis cannot be undone.",
+    confirmAll: "Delete all {0} books from this computer? This frees {1}.\n\nA book stays on a phone that has already downloaded it. A phone that has not has to send it again from the app, and the work is done again.",
+    confirmAllInLibrary: "Some are also kept here for your other phones: those phones can no longer fetch them from this computer.",
     fName: "Name", fGpu: "Graphics card", gpuNone: "none found", fFree: "Free disk space",
     freeLow: "{0}: little is left. A narrated book needs a few GB while it is made", fVersion: "Version",
     check: "Check for a newer version", checkNote: "The check asks GitHub, and only when you press it.",
@@ -207,7 +210,7 @@ const TEXTS = {
     upToDate: "This is the latest version ({0}).", newer: "Version {0} is out; this server has {1}.", whatsNew: "What is new: {0}",
     howUpdate: "How to update", checkFailed: "GitHub could not be asked. Check the internet connection of the device this page is open on.",
     cause_memory: "The graphics card ran out of memory. Close what else is using it (a game, another AI program) and continue; on a card under 12 GB, set RACCONTAMI_ONE_JOB=1 in settings.txt.",
-    cause_disk: "The disk is full. Delete finished jobs below, or free space on the drive, then continue.",
+    cause_disk: "The disk is full. Delete books below, or free space on the drive, then continue.",
     cause_audio: "The audio file could not be read. Try it in a player; if it plays, convert it to MP3 or M4A and send it again.",
     cause_driver: "The graphics card or its driver did not answer. Update the NVIDIA driver, restart the computer, and continue.",
     cause_network: "A model could not be downloaded. Check the internet connection of this computer and continue.",
@@ -230,8 +233,8 @@ const TEXTS = {
     badToken: "Il server non accetta questo token.", answered: "Il server ha risposto {0}",
     work: "Lavori", holdAll: "Metti tutto in sospeso", continueAll: "Riprendi quello che è in sospeso",
     none: "Niente da fare: nessuna storia è in attesa o in lavorazione. Mandane una dall'app: crea una storia e scegli di sincronizzarla o narrarla su questo server.",
-    finished: "Finiti", thisServer: "Server", forget: "Dimentica il token in questo browser",
-    doneNote: "Il telefono ha la sua copia di una storia dopo averla scaricata. Un lavoro tenuto qui viene restituito subito se la stessa storia viene mandata di nuovo; se lo cancelli, verrebbe rifatto.",
+    booksHead: "Libri su questo computer", thisServer: "Server", forget: "Dimentica il token in questo browser",
+    booksNote: "Il telefono ha la sua copia di una storia dopo averla scaricata. Un libro tenuto qui viene restituito subito se la stessa storia viene mandata di nuovo; se lo cancelli, verrebbe rifatto.",
     left1: "manca circa un minuto", leftMin: "mancano circa {0} min", leftH: "mancano circa {0} h {1} min",
     min: "{0} min", hmin: "{0} h {1} min",
     stage_decode: "leggo l'audio", stage_transcribe: "ascolto", stage_match: "confronto con il testo",
@@ -255,14 +258,17 @@ const TEXTS = {
     fVoices: "Voci", voicesMany: "{0} narratori letti da {1} voci", voiceOne: "una voce",
     fPieces: "Pezzi di audio", fSent: "Mandato", sentFrom: "{0}, da {1}", fLast: "Ultimo lavoro", fDisk: "Su disco", fError: "Errore",
     lang_English: "Inglese", lang_Italian: "Italiano",
-    done1: "1 lavoro finito è conservato su questo computer", doneN: "{0} lavori finiti sono conservati su questo computer", taking: ", per {0}.",
-    showIt: "Mostralo", showThem: "Mostrali", narration: "Narrazione", sync: "Sincronizzazione", finishedAt: "finito {0}",
-    confirmDoneNarr: "Eliminare da questo computer la narrazione finita “{0}”?\n\nLa storia resta sul telefono se il telefono l'ha già scaricata. Se non l'ha fatto, va mandata di nuovo dall'app e il lavoro viene rifatto.\n\nNon si può annullare.",
-    confirmDoneSync: "Eliminare da questo computer la sincronizzazione finita “{0}”?\n\nLa storia resta sul telefono se il telefono l'ha già scaricata. Se non l'ha fatto, va mandata di nuovo dall'app e il lavoro viene rifatto.\n\nNon si può annullare.",
+    books1: "1 libro è conservato su questo computer", booksN: "{0} libri sono conservati su questo computer", taking: ", per {0}.",
+    bookList: "L'elenco", narration: "Narrazione", audiobook: "Audiolibro", textOnly: "Testo", fromDevice: "da {0}",
+    fetchable: "gli altri telefoni possono scaricarlo",
+    confirmBook: "Eliminare “{0}” da questo computer? Si liberano {1}.\n\nResta sul telefono se il telefono l'ha già scaricato. Se non l'ha fatto, va mandato di nuovo dall'app e il lavoro viene rifatto.",
+    confirmInLibrary: "È conservato qui anche per i tuoi altri telefoni: non potranno più scaricarlo da questo computer.",
+    confirmEnd: "Non si può annullare.",
     deleteAll: "Elimina tutti i {0}",
     shareTitle: "Scheda grafica", shareFull: "Piena velocità", shareHalf: "Metà", shareQuarter: "Un quarto", shareNow: "ora {0} %",
     shareNote: "Meno lascia il computer usabile mentre lavora: il lavoro fa una pausa tra un passo e l'altro e dura di più. Vale subito, anche per quello che è in corso, finché il server non si ferma.",
-    confirmDoneAll: "Eliminare da questo computer tutti i {0} lavori finiti ({1})?\n\nUna storia resta sul telefono se il telefono l'ha già scaricata. Se non l'ha fatto, va mandata di nuovo dall'app e il lavoro viene rifatto.\n\nNon si può annullare.",
+    confirmAll: "Eliminare da questo computer tutti i {0} libri? Si liberano {1}.\n\nUn libro resta sul telefono se il telefono l'ha già scaricato. Se non l'ha fatto, va mandato di nuovo dall'app e il lavoro viene rifatto.",
+    confirmAllInLibrary: "Alcuni sono conservati qui anche per i tuoi altri telefoni: quei telefoni non potranno più scaricarli da questo computer.",
     fName: "Nome", fGpu: "Scheda grafica", gpuNone: "nessuna trovata", fFree: "Spazio libero su disco",
     freeLow: "{0}: ne resta poco. Un libro narrato occupa qualche GB mentre viene fatto", fVersion: "Versione",
     check: "Controlla se c'è una versione più recente", checkNote: "Il controllo chiede a GitHub, e solo quando premi il pulsante.",
@@ -271,7 +277,7 @@ const TEXTS = {
     upToDate: "Questa è l'ultima versione ({0}).", newer: "È uscita la versione {0}; questo server ha la {1}.", whatsNew: "Novità: {0}",
     howUpdate: "Come aggiornare", checkFailed: "Non sono riuscito a chiedere a GitHub. Controlla la connessione a internet del dispositivo su cui è aperta questa pagina.",
     cause_memory: "La scheda grafica ha finito la memoria. Chiudi quello che la sta usando (un gioco, un altro programma di IA) e riprendi; con una scheda sotto i 12 GB, metti RACCONTAMI_ONE_JOB=1 in settings.txt.",
-    cause_disk: "Il disco è pieno. Elimina i lavori finiti qui sotto, o libera spazio sul disco, poi riprendi.",
+    cause_disk: "Il disco è pieno. Elimina i libri qui sotto, o libera spazio sul disco, poi riprendi.",
     cause_audio: "Il file audio non si è potuto leggere. Provalo in un lettore; se si sente, convertilo in MP3 o M4A e mandalo di nuovo.",
     cause_driver: "La scheda grafica o il suo driver non hanno risposto. Aggiorna il driver NVIDIA, riavvia il computer e riprendi.",
     cause_network: "Non è stato possibile scaricare un modello. Controlla la connessione a internet di questo computer e riprendi.",
@@ -294,8 +300,8 @@ const TEXTS = {
     badToken: "Sunucu bu token'ı kabul etmiyor.", answered: "Sunucu {0} yanıtını verdi",
     work: "İşler", holdAll: "Hepsini beklemeye al", continueAll: "Beklemedekileri sürdür",
     none: "Yapılacak bir şey yok: bekleyen ya da üzerinde çalışılan hikâye yok. Uygulamadan bir tane gönder: orada bir hikâye oluştur ve bu sunucuda eşitlemeyi ya da seslendirmeyi seç.",
-    finished: "Bitenler", thisServer: "Sunucu", forget: "Bu tarayıcıdaki token'ı unut",
-    doneNote: "Telefon bir hikâyeyi indirdikten sonra kendi kopyasına sahip olur. Burada tutulan bir iş, aynı hikâye yeniden gönderilirse hemen yanıtlanır; silinirse yeniden yapılır.",
+    booksHead: "Bu bilgisayardaki kitaplar", thisServer: "Sunucu", forget: "Bu tarayıcıdaki token'ı unut",
+    booksNote: "Telefon bir hikâyeyi indirdikten sonra kendi kopyasına sahip olur. Burada tutulan bir kitap, aynı hikâye yeniden gönderilirse hemen yanıtlanır; silinirse yeniden yapılır.",
     left1: "yaklaşık bir dakika kaldı", leftMin: "yaklaşık {0} dk kaldı", leftH: "yaklaşık {0} sa {1} dk kaldı",
     min: "{0} dk", hmin: "{0} sa {1} dk",
     stage_decode: "ses okunuyor", stage_transcribe: "dinleniyor", stage_match: "metinle eşleştiriliyor",
@@ -319,14 +325,17 @@ const TEXTS = {
     fVoices: "Sesler", voicesMany: "{0} anlatıcı, {1} sesle", voiceOne: "tek ses",
     fPieces: "Ses parçaları", fSent: "Gönderildi", sentFrom: "{0}, {1} cihazından", fLast: "Son çalışma", fDisk: "Diskte", fError: "Hata",
     lang_English: "İngilizce", lang_Italian: "İtalyanca",
-    done1: "Bu bilgisayarda biten 1 iş saklanıyor", doneN: "Bu bilgisayarda biten {0} iş saklanıyor", taking: "; kapladıkları yer {0}.",
-    showIt: "Göster", showThem: "Göster", narration: "Seslendirme", sync: "Eşitleme", finishedAt: "bitiş: {0}",
-    confirmDoneNarr: "Biten “{0}” seslendirmesi bu bilgisayardan silinsin mi?\n\nTelefon hikâyeyi indirdiyse hikâye telefonda kalır. İndirmediyse uygulamadan yeniden gönderilmesi gerekir ve iş yeniden yapılır.\n\nBu geri alınamaz.",
-    confirmDoneSync: "Biten “{0}” eşitlemesi bu bilgisayardan silinsin mi?\n\nTelefon hikâyeyi indirdiyse hikâye telefonda kalır. İndirmediyse uygulamadan yeniden gönderilmesi gerekir ve iş yeniden yapılır.\n\nBu geri alınamaz.",
-    deleteAll: "{0} işin hepsini sil",
+    books1: "Bu bilgisayarda 1 kitap saklanıyor", booksN: "Bu bilgisayarda {0} kitap saklanıyor", taking: "; kapladıkları yer {0}.",
+    bookList: "Liste", narration: "Seslendirme", audiobook: "Sesli kitap", textOnly: "Metin", fromDevice: "{0} cihazından",
+    fetchable: "diğer telefonlar indirebilir",
+    confirmBook: "“{0}” bu bilgisayardan silinsin mi? {1} yer açılır.\n\nTelefon indirdiyse telefonda kalır. İndirmediyse uygulamadan yeniden gönderilmesi gerekir ve iş yeniden yapılır.",
+    confirmInLibrary: "Diğer telefonların için burada da saklanıyor: artık bu bilgisayardan indiremezler.",
+    confirmEnd: "Bu geri alınamaz.",
+    deleteAll: "{0} kitabın hepsini sil",
     shareTitle: "Ekran kartı", shareFull: "Tam hız", shareHalf: "Yarısı", shareQuarter: "Dörtte biri", shareNow: "şu an %{0}",
     shareNote: "Daha azı, çalışırken bilgisayarı kullanılabilir bırakır: iş, adımları arasında durur ve daha uzun sürer. Hemen, sürmekte olan iş için de geçerlidir; sunucu durana kadar.",
-    confirmDoneAll: "Biten {0} işin hepsi bu bilgisayardan silinsin mi ({1})?\n\nTelefon bir hikâyeyi indirdiyse hikâye telefonda kalır. İndirmediyse uygulamadan yeniden gönderilmesi gerekir ve iş yeniden yapılır.\n\nBu geri alınamaz.",
+    confirmAll: "Bu bilgisayardaki {0} kitabın hepsi silinsin mi? {1} yer açılır.\n\nTelefon bir kitabı indirdiyse kitap telefonda kalır. İndirmediyse uygulamadan yeniden gönderilmesi gerekir ve iş yeniden yapılır.",
+    confirmAllInLibrary: "Bazıları diğer telefonların için burada da saklanıyor: o telefonlar artık bunları bu bilgisayardan indiremez.",
     fName: "Ad", fGpu: "Ekran kartı", gpuNone: "bulunamadı", fFree: "Boş disk alanı",
     freeLow: "{0}: az kaldı. Seslendirilen bir kitap yapılırken birkaç GB yer tutar", fVersion: "Sürüm",
     check: "Daha yeni bir sürüm var mı, bak", checkNote: "Denetim GitHub'a sorar, yalnızca düğmeye bastığında.",
@@ -335,7 +344,7 @@ const TEXTS = {
     upToDate: "Bu en son sürüm ({0}).", newer: "{0} sürümü çıktı; bu sunucuda {1} var.", whatsNew: "Yenilikler: {0}",
     howUpdate: "Nasıl güncellenir", checkFailed: "GitHub'a sorulamadı. Bu sayfanın açık olduğu cihazın internet bağlantısını denetle.",
     cause_memory: "Ekran kartının belleği doldu. Onu kullanan başka şeyleri (bir oyun, başka bir yapay zekâ programı) kapat ve sürdür; 12 GB'tan küçük bir kartta settings.txt dosyasına RACCONTAMI_ONE_JOB=1 yaz.",
-    cause_disk: "Disk dolu. Aşağıdaki biten işleri sil ya da sürücüde yer aç, sonra sürdür.",
+    cause_disk: "Disk dolu. Aşağıdaki kitapları sil ya da sürücüde yer aç, sonra sürdür.",
     cause_audio: "Ses dosyası okunamadı. Bir oynatıcıda dene; çalıyorsa MP3 ya da M4A'ya çevirip yeniden gönder.",
     cause_driver: "Ekran kartı ya da sürücüsü yanıt vermedi. NVIDIA sürücüsünü güncelle, bilgisayarı yeniden başlat ve sürdür.",
     cause_network: "Bir model indirilemedi. Bu bilgisayarın internet bağlantısını denetle ve sürdür.",
@@ -613,43 +622,83 @@ function jobCard(j) {
 // the server names a story's language in English
 const languageName = name => name && TEXTS.en["lang_" + name] ? t("lang_" + name) : name;
 
-// Finished jobs: how much room they take, and a way to delete each. The list is built again only
-// when it changes, so a button is not swapped away while it is being pressed.
-let doneShape = "";
-let doneList = []; // what "Delete all" deletes: the list as last shown
+// The books kept on this computer (GET /v1/books): finished jobs and library stories, each book once. Asked
+// when the page opens, after a deletion and when the finished jobs or the library change, not at every
+// refresh: it measures folders. The list is built again only when it changes, so a button is not swapped
+// away while it is being pressed.
+let booksShape = "";
+let booksList = []; // what "Delete all" deletes: the list as last shown
+let booksKey = "";  // what the last request was made for
+let booksAsked = 0;
+let pressedAt = null;  // the place of the Delete being worked: a button that works is disabled, and that takes the keyboard
 
-function showDone(list) {
-  $("doneHead").hidden = $("doneCard").hidden = list.length === 0;
-  doneList = list;
-  const deletable = list.filter(j => j.can.delete).length;
-  $("doneAll").hidden = deletable < 2;  // one is deleted with its own button
-  $("deleteDone").textContent = t("deleteAll", count(deletable));
-  const shape = JSON.stringify(list.map(j => [j.id, (j.details || {}).bytes]));
-  if (shape === doneShape) return;
-  doneShape = shape;
-  const total = list.reduce((sum, j) => sum + ((j.details || {}).bytes || 0), 0);
-  $("doneSummary").textContent = (list.length === 1 ? t("done1") : t("doneN", count(list.length)))
-    + (total ? t("taking", size(total)) : ".");
-  $("doneMore").firstElementChild.textContent = t(list.length === 1 ? "showIt" : "showThem");
-  const box = $("done");
+const bookName = b => b.title || t(b.kind === "narration" ? "noNameNarr" : "noNameSync");
+
+function bookLine(b) {
+  return [t(b.kind === "audiobook" ? "audiobook" : b.kind === "narration" ? "narration" : "textOnly"),
+          b.lang ? displayName({ code: b.lang, name: b.lang }) : null, size(b.bytes), b.device ? t("fromDevice", b.device) : null,
+          b.at ? when(b.at) : null, b.stories.length ? t("fetchable") : null].filter(Boolean).join(" · ");
+}
+
+// Deletes every copy of a book here. The library's story is only taken off this server ("server"): the phones
+// keep theirs. A 404 is a copy that is gone already, deleted from the phone or the other page meanwhile.
+async function deleteBook(b) {
+  for (const path of [...b.stories.map(id => "/v1/library/" + encodeURIComponent(id) + "?where=server&device=server-page"),
+                      ...b.jobs.map(id => "/v1/jobs/" + encodeURIComponent(id))]) {
+    try { await api("DELETE", path); }
+    catch (e) { if (e.status !== 404) throw e; }
+  }
+}
+
+// the sentences of a confirmation: what it frees, what the phones keep, and the library if the books are in it
+function confirmText(list, bytes) {
+  const shared = list.some(b => b.stories.length);
+  return [list.length === 1 ? t("confirmBook", bookName(list[0]), size(bytes)) : t("confirmAll", count(list.length), size(bytes)),
+          shared ? (list.length === 1 ? t("confirmInLibrary") : t("confirmAllInLibrary")) : "",
+          t("confirmEnd")].filter(Boolean).join("\n\n");
+}
+
+function showBooks(data) {
+  const list = data.books;
+  booksList = list;
+  $("booksHead").hidden = $("booksCard").hidden = list.length === 0;
+  $("booksAll").hidden = list.length < 2;  // one is deleted with its own button
+  $("deleteBooks").textContent = t("deleteAll", count(list.length));
+  const shape = JSON.stringify(data);
+  if (shape === booksShape) return;
+  booksShape = shape;
+  $("booksSummary").textContent = (list.length === 1 ? t("books1") : t("booksN", count(list.length)))
+    + (data.bytes ? t("taking", size(data.bytes)) : ".");
+  const box = $("books");
+  // a deleted book takes its button with it: the keyboard goes to the next one, else the one before
+  const held = box.contains(document.activeElement) ? [...box.children].indexOf(document.activeElement.closest(".done-row")) : -1;
+  const at = pressedAt ?? held;
   box.replaceChildren();
-  for (const j of list) {
-    const d = j.details || {}, narration = j.kind === "narrate";
+  for (const [i, b] of list.entries()) {
     const row = el("div", null, "done-row"), text = el("div");
-    text.append(el("div", nameOf(j), "state"),
-                el("div", [t(narration ? "narration" : "sync"), languageName(d.language), d.bytes ? size(d.bytes) : null,
-                           d.lastWorked ? t("finishedAt", when(d.lastWorked)) : null].filter(Boolean).join(" · "), "muted small"));
-    row.append(text);
-    if (j.can.delete) {
-      const b = actionButton(t("delete"), "danger", async () => {
-        if (confirm(t(narration ? "confirmDoneNarr" : "confirmDoneSync", nameOf(j)))) {
-          await api("DELETE", "/v1/jobs/" + encodeURIComponent(j.id));
-        }
-      });
-      b.setAttribute("aria-label", t("deleteNamed", nameOf(j)));
-      row.append(b);
-    }
+    text.append(el("div", bookName(b), "state"), el("div", bookLine(b), "muted small"));
+    const button = actionButton(t("delete"), "danger", async () => {
+      if (!confirm(confirmText([b], b.bytes))) return;
+      pressedAt = i;
+      try { await deleteBook(b); await loadBooks(); } finally { pressedAt = null; }
+    });
+    button.setAttribute("aria-label", t("deleteNamed", bookName(b)));
+    row.append(text, button);
     box.append(row);
+  }
+  if (at >= 0) {
+    const next = box.children[Math.min(at, box.children.length - 1)];
+    (next ? next.querySelector("button") : $("workHead")).focus();
+  }
+}
+
+async function loadBooks() {
+  const mine = ++booksAsked;  // an answer older than the last request is dropped
+  try {
+    const data = await api("GET", "/v1/books");
+    if (mine === booksAsked) showBooks(data);
+  } catch (e) {
+    if (mine === booksAsked) booksKey = "";  // the next refresh asks again
   }
 }
 
@@ -686,7 +735,9 @@ async function refresh() {
     $("subtitle").textContent = health.name ? t("subtitle", health.name) : t("subtitleDefault");
     const shown = jobs.filter(j => j.state !== "done");
     showJobs(shown);
-    showDone(jobs.filter(j => j.state === "done"));
+    const done = jobs.filter(j => j.state === "done");
+    const key = JSON.stringify([done.map(j => j.id).sort(), health.library ? [health.library.stories, health.library.bytes] : null]);
+    if (key !== booksKey) { booksKey = key; loadBooks(); }
     showShare(health.gpuShare ?? 100);
     $("none").hidden = shown.length > 0;
     // for everything at once, as in the icon's menu: worth showing when there is more than one job to press
@@ -780,20 +831,19 @@ for (const b of document.querySelectorAll("[data-share]")) {
     refresh();
   });
 }
-$("deleteDone").addEventListener("click", async () => {
-  const list = doneList.filter(j => j.can.delete);
-  const total = list.reduce((sum, j) => sum + ((j.details || {}).bytes || 0), 0);
-  if (!list.length || !confirm(t("confirmDoneAll", count(list.length), size(total)))) return;
-  const b = $("deleteDone");
-  b.disabled = true;
+$("deleteBooks").addEventListener("click", async () => {
+  const list = booksList;
+  const bytes = list.reduce((sum, b) => sum + b.bytes, 0);
+  if (!list.length || !confirm(confirmText(list, bytes))) return;
+  const button = $("deleteBooks");
+  button.disabled = true;
   setRefused("");
   try {
-    for (const j of list) {
-      try { await api("DELETE", "/v1/jobs/" + encodeURIComponent(j.id)); }
-      catch (e) { if (e.status !== 404) throw e; }  // already gone, deleted from the phone meanwhile
-    }
+    for (const b of list) await deleteBook(b);
   } catch (e) { setRefused(e.message); }
-  b.disabled = false;
+  button.disabled = false;
+  await loadBooks();
+  ($("booksAll").hidden ? $("workHead") : button).focus();  // a card that is gone cannot keep it
   refresh();
 });
 $("check").addEventListener("click", checkVersion);
@@ -810,7 +860,9 @@ $("forget").addEventListener("click", () => {
 // adds up folder sizes, which is not worth doing all the time.
 const languageNames = (() => { try { return new Intl.DisplayNames([LANG], { type: "language" }); } catch (e) { return null; } })();
 function displayName(r) {
-  const n = (languageNames && languageNames.of(r.code)) || r.name;
+  let n = null;
+  try { n = languageNames && languageNames.of(r.code); } catch (e) { /* a code it does not know how to write */ }
+  n = n || r.name;
   return n.charAt(0).toLocaleUpperCase(LANG) + n.slice(1);
 }
 let languagesTimer = null, languagesShown = false;

@@ -213,6 +213,16 @@
               }
             }
           },
+          "507": {
+            "description": "The file is larger than the free space of the server's drive",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -352,6 +362,16 @@
           },
           "413": {
             "description": "The piece is too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "The drive is full: free space, then send this piece again",
             "content": {
               "application/json": {
                 "schema": {
@@ -1342,6 +1362,38 @@
         }
       }
     },
+    "/v1/books": {
+      "get": {
+        "tags": [
+          "Server page"
+        ],
+        "summary": "The books kept on this computer, and the space each takes",
+        "description": "Finished jobs and the stories of the library, each book once, largest first. A job and a story that share\ntheir audio are one book: deleting it means deleting both (see books.py).",
+        "operationId": "list_books",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Books"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/positions": {
       "get": {
         "tags": [
@@ -1494,6 +1546,529 @@
           },
           "413": {
             "description": "The request is too large (`too large`): 4 GB for an audiobook, 64 MB for the rest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/library": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "Every story the server keeps",
+        "operationId": "list_library",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Shelf"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This server keeps no library",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/library/{story_id}": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "One story's manifest",
+        "operationId": "get_story",
+        "parameters": [
+          {
+            "name": "story_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Story Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoryWithPosition"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown story",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Deleted: `gone` has the mark",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "Keep a story, or its newest change",
+        "operationId": "put_story",
+        "parameters": [
+          {
+            "name": "story_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Story Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Story"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeptStory"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The manifest does not fit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Files are missing: `missing` names them. Send them, then the manifest again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Deleted since: `gone` has the mark",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "The drive is full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request is too large (`too large`): 4 GB for an audiobook, 64 MB for the rest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "Delete a story from the library",
+        "operationId": "delete_story",
+        "parameters": [
+          {
+            "name": "story_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Story Id"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Where"
+            }
+          },
+          {
+            "name": "device",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Device"
+            }
+          },
+          {
+            "name": "at",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "At"
+            }
+          },
+          {
+            "name": "deviceName",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Devicename"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoneStory"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "where, at or device does not fit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server never had it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Changed after `at`, so it stays: `story` has it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/library/{story_id}/files/{sha256}": {
+      "post": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "Give a story one of its files",
+        "description": "The file is a finished upload, or the audio of a finished job, which then does not have to be sent.",
+        "operationId": "attach_file",
+        "parameters": [
+          {
+            "name": "story_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Story Id"
+            }
+          },
+          {
+            "name": "sha256",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Sha256"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileSource"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoredFile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body names neither an upload nor a job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The upload, or the job's audio, is not there",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The upload or the job is not finished",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The bytes have another hash: send them again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "The drive is full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request is too large (`too large`): 4 GB for an audiobook, 64 MB for the rest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "Download a story's file",
+        "description": "Answers `Range: bytes=N-` with `206`, so a download that stopped goes on from there.",
+        "operationId": "library_file",
+        "parameters": [
+          {
+            "name": "story_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Story Id"
+            }
+          },
+          {
+            "name": "sha256",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Sha256"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The story does not have this file now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1784,6 +2359,45 @@
         "title": "Voice",
         "type": "object"
       },
+      "LibrarySize": {
+        "properties": {
+          "version": {
+            "description": "1 at present.",
+            "type": "integer"
+          },
+          "stories": {
+            "type": "integer"
+          },
+          "bytes": {
+            "description": "What their files take.",
+            "type": "integer"
+          },
+          "freeBytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Free space on the library's drive."
+          },
+          "maxFileBytes": {
+            "description": "The largest file it takes.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "stories",
+          "bytes",
+          "freeBytes",
+          "maxFileBytes"
+        ],
+        "title": "LibrarySize",
+        "type": "object"
+      },
       "Health": {
         "properties": {
           "ok": {
@@ -1833,6 +2447,18 @@
             },
             "description": "Further voices a narrator can be given, per language. A language missing here has one voice.",
             "type": "object"
+          },
+          "library": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibrarySize"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Absent when the server keeps no library."
           },
           "freeBytes": {
             "anyOf": [
@@ -2422,6 +3048,488 @@
         "title": "Positions",
         "type": "object"
       },
+      "StoredFile": {
+        "properties": {
+          "sha256": {
+            "description": "The SHA-256 of its bytes, 64 lowercase hex characters: also its name.",
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sha256",
+          "bytes"
+        ],
+        "title": "StoredFile",
+        "type": "object"
+      },
+      "StoryAudio": {
+        "properties": {
+          "sha256": {
+            "description": "The SHA-256 of its bytes, 64 lowercase hex characters: also its name.",
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "name": {
+            "description": "The file's name on the phone.",
+            "examples": [
+              "audio.mp3"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha256",
+          "bytes",
+          "name"
+        ],
+        "title": "StoryAudio",
+        "type": "object"
+      },
+      "StoryFiles": {
+        "properties": {
+          "text": {
+            "$ref": "#/components/schemas/StoredFile"
+          },
+          "sync": {
+            "description": "Its sync file. Required unless the kind is `text`.",
+            "$ref": "#/components/schemas/StoredFile"
+          },
+          "audio": {
+            "description": "Required unless the kind is `text`.",
+            "$ref": "#/components/schemas/StoryAudio"
+          },
+          "cover": {
+            "$ref": "#/components/schemas/StoredFile"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "StoryFiles",
+        "type": "object"
+      },
+      "Story": {
+        "description": "A story's manifest. Other fields are kept and given back; at most 1 MB in all.",
+        "properties": {
+          "id": {
+            "description": "The story's id from the phone that made it: 8 to 32 lowercase hex characters.",
+            "examples": [
+              "3fa94c0b12de"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "When it was changed, in milliseconds since 1970: the newest change wins. One ahead of the server's clock is kept as the server's time.",
+            "examples": [
+              1795600000000
+            ],
+            "exclusiveMinimum": 0,
+            "type": "integer"
+          },
+          "device": {
+            "description": "An id of the device that changed it.",
+            "maxLength": 60,
+            "minLength": 1,
+            "type": "string"
+          },
+          "deviceName": {
+            "description": "Its name, to show on the other devices.",
+            "maxLength": 60,
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 300,
+            "type": "string"
+          },
+          "lang": {
+            "examples": [
+              "it"
+            ],
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "audiobook",
+              "narration",
+              "text"
+            ],
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "integer"
+          },
+          "durationMs": {
+            "type": "integer"
+          },
+          "textKey": {
+            "description": "The key of its reading position. Set by the server from the text's hash.",
+            "type": "string"
+          },
+          "files": {
+            "$ref": "#/components/schemas/StoryFiles"
+          }
+        },
+        "required": [
+          "id",
+          "updatedAt",
+          "device",
+          "title",
+          "lang",
+          "kind",
+          "files"
+        ],
+        "title": "Story",
+        "type": "object"
+      },
+      "StoryWithPosition": {
+        "properties": {
+          "id": {
+            "description": "The story's id from the phone that made it: 8 to 32 lowercase hex characters.",
+            "examples": [
+              "3fa94c0b12de"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "When it was changed, in milliseconds since 1970: the newest change wins. One ahead of the server's clock is kept as the server's time.",
+            "examples": [
+              1795600000000
+            ],
+            "exclusiveMinimum": 0,
+            "type": "integer"
+          },
+          "device": {
+            "description": "An id of the device that changed it.",
+            "maxLength": 60,
+            "minLength": 1,
+            "type": "string"
+          },
+          "deviceName": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Its name, to show on the other devices."
+          },
+          "title": {
+            "maxLength": 300,
+            "type": "string"
+          },
+          "lang": {
+            "examples": [
+              "it"
+            ],
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "audiobook",
+              "narration",
+              "text"
+            ],
+            "type": "string"
+          },
+          "createdAt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "durationMs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "textKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The key of its reading position. Set by the server from the text's hash."
+          },
+          "files": {
+            "$ref": "#/components/schemas/StoryFiles"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Position"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Where the reader is, when the server knows."
+          }
+        },
+        "required": [
+          "id",
+          "updatedAt",
+          "device",
+          "title",
+          "lang",
+          "kind",
+          "files"
+        ],
+        "title": "StoryWithPosition",
+        "type": "object"
+      },
+      "Mark": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "integer"
+          },
+          "where": {
+            "description": "`everywhere`: offer to remove the device's copy. `server`: keep it, and do not send it again unasked.",
+            "enum": [
+              "everywhere",
+              "server"
+            ],
+            "type": "string"
+          },
+          "device": {
+            "type": "string"
+          },
+          "deviceName": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "where",
+          "device",
+          "deviceName",
+          "title"
+        ],
+        "title": "Mark",
+        "type": "object"
+      },
+      "Shelf": {
+        "properties": {
+          "stories": {
+            "items": {
+              "$ref": "#/components/schemas/StoryWithPosition"
+            },
+            "type": "array"
+          },
+          "gone": {
+            "description": "The stories that were deleted. One that is in neither list was never here.",
+            "items": {
+              "$ref": "#/components/schemas/Mark"
+            },
+            "type": "array"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "freeBytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "stories",
+          "gone",
+          "bytes"
+        ],
+        "title": "Shelf",
+        "type": "object"
+      },
+      "KeptStory": {
+        "properties": {
+          "kept": {
+            "description": "`server`: the server's story is as new or newer: take it over.",
+            "enum": [
+              "yours",
+              "server"
+            ],
+            "type": "string"
+          },
+          "story": {
+            "$ref": "#/components/schemas/Story"
+          }
+        },
+        "required": [
+          "kept",
+          "story"
+        ],
+        "title": "KeptStory",
+        "type": "object"
+      },
+      "GoneStory": {
+        "properties": {
+          "gone": {
+            "$ref": "#/components/schemas/Mark"
+          }
+        },
+        "required": [
+          "gone"
+        ],
+        "title": "GoneStory",
+        "type": "object"
+      },
+      "FileSource": {
+        "description": "One of the two.",
+        "properties": {
+          "upload": {
+            "description": "A finished upload (`POST /v1/uploads`). It is gone afterwards.",
+            "type": "string"
+          },
+          "job": {
+            "description": "A finished job whose audio it is.",
+            "type": "string"
+          }
+        },
+        "title": "FileSource",
+        "type": "object"
+      },
+      "Book": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "lang": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "kind": {
+            "enum": [
+              "audiobook",
+              "narration",
+              "text"
+            ],
+            "type": "string"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The device that sent it."
+          },
+          "stories": {
+            "description": "Its ids in the library: the phones that have not got it can fetch it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "jobs": {
+            "description": "Its finished jobs: more than one when the audio was synced again with a new text.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "bytes": {
+            "description": "What it takes on the drive: a file that two of its folders share is counted once.",
+            "type": "integer"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When it was last changed, in seconds since 1970."
+          }
+        },
+        "required": [
+          "kind",
+          "stories",
+          "jobs",
+          "bytes"
+        ],
+        "title": "Book",
+        "type": "object"
+      },
+      "Books": {
+        "properties": {
+          "books": {
+            "description": "Largest first.",
+            "items": {
+              "$ref": "#/components/schemas/Book"
+            },
+            "type": "array"
+          },
+          "bytes": {
+            "description": "What they take together.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "books",
+          "bytes"
+        ],
+        "title": "Books",
+        "type": "object"
+      },
       "GpuShare": {
         "properties": {
           "share": {
@@ -2521,6 +3629,10 @@
     {
       "name": "Reading positions",
       "description": "Where a reader stopped, shared between their devices."
+    },
+    {
+      "name": "Library",
+      "description": "A copy of each finished story, so another device gets it without syncing or narrating again."
     },
     {
       "name": "Phone models",
