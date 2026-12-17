@@ -177,7 +177,7 @@ manifest again only when it has not changed since, and take over the manifest in
   - `200` → `{"kept": "yours", "story"}`: it is the story now, and files only the old one had are deleted.
   - `200` → `{"kept": "server", "story"}`: the server's is as new or newer; take that one.
   - `409` → `{"detail", "missing": ["audio", "text"]}`: nothing changed; give it these files, then send it again. This
-    also answers the same manifest sent again when a file of the story is gone or cut short on the server's drive.
+    also answers when a file the story has already is gone or cut short on the server's drive.
   - `410` → `{"detail", "gone"}`: deleted since. A manifest newer than the mark puts the story back.
   - `400`: it does not fit. `507`: the drive is full. `503`: the library's folder cannot be used now.
 - `POST /v1/library/<id>/files/<sha256>` with `{"upload": "<id>"}` (a finished upload, see Sync an audiobook) or

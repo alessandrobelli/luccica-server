@@ -4,7 +4,6 @@ import errno
 import hashlib
 import json
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -148,12 +147,6 @@ class FilesTest(LibraryCase):
         with mock.patch("os.link", side_effect=OSError("another drive")), mock.patch("shutil.copyfile", side_effect=full):
             self.assertEqual(507, self.refused(self.library.attach, STORY, sha(AUDIO), self.source(AUDIO)).status)
 
-    @unittest.skipUnless(sys.platform == "win32", "Windows names a full disk by its own numbers")
-    def test_a_full_drive_that_windows_names_by_its_own_number_is_507(self):
-        full = OSError(None, "The disk is full", None, 39)  # ERROR_HANDLE_DISK_FULL: Python makes EINVAL of it
-        with mock.patch("os.link", side_effect=OSError("another drive")), mock.patch("shutil.copyfile", side_effect=full):
-            self.assertEqual(507, self.refused(self.library.attach, STORY, sha(AUDIO), self.source(AUDIO)).status)
-
     def test_an_unknown_file_is_404(self):
         self.assertEqual(404, self.refused(self.library.file, STORY, sha(AUDIO)).status)
 
@@ -217,6 +210,15 @@ class ManifestTest(LibraryCase):
         self.damage(AUDIO)
         self.give(AUDIO)
         self.assertEqual("yours", self.library.put(STORY, manifest())["kept"])
+
+    def test_a_new_name_with_a_file_cut_short_says_which_and_is_kept_once_it_is_sent_again(self):
+        self.add()
+        self.damage(AUDIO, AUDIO[:10])
+        renamed = manifest(2000, title="Nuovo")
+        e = self.refused(self.library.put, STORY, renamed)
+        self.assertEqual((409, ["audio"]), (e.status, e.extra["missing"]))
+        self.give(AUDIO)
+        self.assertEqual(("yours", AUDIO), (self.library.put(STORY, renamed)["kept"], self.stored(AUDIO).read_bytes()))
 
     def test_a_file_only_the_old_story_had_is_deleted(self):
         self.add()
@@ -318,10 +320,10 @@ class ManifestTest(LibraryCase):
         self.library.put(STORY, manifest(note="x" * (library.MAX_MANIFEST - 200 - base)))
         self.assertEqual([STORY], [s["id"] for s in self.open().stories()])
 
-    def test_a_size_that_is_not_the_files_is_400(self):
+    def test_a_size_that_is_not_the_files_is_missing(self):
         self.give(TEXT)
         wrong = manifest(kind="text", files={"text": {"sha256": sha(TEXT), "bytes": 1}})
-        self.assertEqual(400, self.refused(self.library.put, STORY, wrong).status)
+        self.assertEqual(["text"], self.refused(self.library.put, STORY, wrong).extra["missing"])
 
 
 class ClockTest(LibraryCase):

@@ -192,6 +192,12 @@ class UploadsTest(unittest.TestCase):
             self.up.start(10, "book.m4b")
         self.assertEqual([], list(self.up.root.iterdir()))
 
+    def test_an_upload_half_made_by_a_full_disk_is_cleaned_up(self):
+        with mock.patch.object(Path, "write_bytes", autospec=True, side_effect=no_space), self.assertRaises(UploadError):
+            self.up.start(10, "book.m4b")
+        self.up.cleanup(0, now=10 ** 12)
+        self.assertEqual([], list(self.up.root.iterdir()))
+
     def test_a_disk_that_fills_up_while_a_piece_is_written_is_507(self):
         uid = self.up.start(10, "book.m4b")["id"]
         with mock.patch("raccontami_sync.uploads.open", writes_half_then_stops(open), create=True), self.assertRaises(UploadError) as e:
@@ -239,37 +245,13 @@ MISSING = [name for name in ("fastapi", "torch", "whisper", "starlette.testclien
 
 # the app is imported in a Python of its own, with an empty home of its own (as tools/export_openapi.py does):
 # importing it creates a token, a jobs folder and settings
+#
+# a phone that hangs up in the middle of a body: the app is called as the server calls it, and the request's
+# stream ends with "http.disconnect" after some bytes. And what a phone is told when the drive is full
 _ROUTES = """
-import errno, json, sys
+import asyncio, errno, json
 from unittest import mock
 from starlette.testclient import TestClient
-from raccontami_sync.app import app
-
-client = TestClient(app, raise_server_exceptions=False)
-auth = {"Authorization": "Bearer test"}
-out = {}
-
-
-def answer(r):
-    return r.json() if r.headers["content-type"].startswith("application/json") else r.text
-
-
-with mock.patch("shutil.disk_usage", return_value=mock.Mock(free=5)):
-    r = client.post("/v1/uploads", json={"size": 10, "name": "b.m4b"}, headers=auth)
-out["start"] = [r.status_code, answer(r)]
-uid = client.post("/v1/uploads", json={"size": 10, "name": "b.m4b"}, headers=auth).json()["id"]
-full = OSError(errno.ENOSPC, "No space left on device")
-with mock.patch("raccontami_sync.uploads.open", side_effect=full, create=True):
-    r = client.put(f"/v1/uploads/{uid}?offset=0", content=b"abcdef", headers=auth)
-out["piece"] = [r.status_code, answer(r)]
-print("RESULT " + json.dumps(out))
-"""
-
-
-# a phone that hangs up in the middle of a body: the app is called as the server calls it, and the request's
-# stream ends with "http.disconnect" after some bytes
-_DROPS = """
-import asyncio, json
 from raccontami_sync.app import app
 
 auth = [(b"authorization", b"Bearer test")]
@@ -303,6 +285,12 @@ async def main():
     out["received"] = uploads.view(uid)["received"]
     form = [(b"content-type", b"multipart/form-data; boundary=xx"), (b"content-length", b"500")]
     out["job"] = await drop("POST", "/v1/jobs", b"", form, b'--xx\\r\\nContent-Disposition: form-data; name="audio"; filename="a.mp3"\\r\\n\\r\\nabc')
+    phone = TestClient(app, raise_server_exceptions=False, headers={"Authorization": "Bearer test"})
+    with mock.patch("shutil.disk_usage", return_value=mock.Mock(free=5)):
+        start = phone.post("/v1/uploads", json={"size": 10})
+    with mock.patch("raccontami_sync.uploads.open", side_effect=OSError(errno.ENOSPC, "full"), create=True):
+        piece = phone.put(f"/v1/uploads/{uid}?offset=0", content=b"abcdef")
+    out["full"] = [[r.status_code, r.text] for r in (start, piece)]
     print("RESULT " + json.dumps(out))
 
 
@@ -326,10 +314,10 @@ def run_in_a_home(script: str) -> dict:
 
 
 @unittest.skipIf(MISSING, f"the app needs the server's Python environment (missing: {', '.join(MISSING)})")
-class HangUpTest(unittest.TestCase):
+class RoutesTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.out = run_in_a_home(_DROPS)
+        cls.out = run_in_a_home(_ROUTES)
 
     def test_a_piece_cut_off_by_the_phone_raises_nothing(self):
         self.assertIsNone(self.out["piece"]["raised"])
@@ -343,18 +331,8 @@ class HangUpTest(unittest.TestCase):
     def test_an_audiobook_cut_off_by_the_phone_raises_nothing(self):
         self.assertIsNone(self.out["job"]["raised"])
 
-
-@unittest.skipIf(MISSING, f"the app needs the server's Python environment (missing: {', '.join(MISSING)})")
-class RoutesTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.answers = run_in_a_home(_ROUTES)
-
-    def test_a_file_that_does_not_fit_the_drive_is_507_with_words(self):
-        self.assertEqual([507, {"detail": FULL}], self.answers["start"])
-
-    def test_a_piece_that_does_not_fit_the_drive_is_507_with_words(self):
-        self.assertEqual([507, {"detail": FULL}], self.answers["piece"])
+    def test_a_full_drive_is_507_with_words_at_the_start_and_at_a_piece(self):
+        self.assertEqual([[507, {"detail": FULL}]] * 2, [[status, json.loads(text)] for status, text in self.out["full"]])
 
 
 if __name__ == "__main__":

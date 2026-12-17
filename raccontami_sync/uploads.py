@@ -16,9 +16,10 @@ import re
 import secrets
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 
-from .disk import DISK_FULL, free_bytes, is_full
+from .disk import DISK_FULL, free_bytes, full_as
 
 PIECE_LIMIT = 16 * 1024 ** 2  # the largest piece taken in one request
 _ID = re.compile(r"^[0-9a-f]{24}$")
@@ -65,18 +66,9 @@ class Uploads:
             raise UploadError(507, DISK_FULL)
         uid = secrets.token_hex(12)
         info, part = self._paths(uid)
-        try:
-            part.write_bytes(b"")
+        with full_as(UploadError):  # info first: cleanup() finds a half made upload by it
             info.write_text(json.dumps({"size": size, "name": str(name or "")[:200], "created": time.time()}), encoding="utf-8")
-        except OSError as e:  # no half made upload: it would only take room until the week is over
-            for half in (part, info):
-                try:
-                    half.unlink(missing_ok=True)
-                except OSError:
-                    pass  # cleanup() takes it with the others
-            if is_full(e):
-                raise UploadError(507, DISK_FULL) from e
-            raise
+            part.write_bytes(b"")
         return self.view(uid)
 
     def view(self, uid: str) -> dict:
@@ -94,17 +86,14 @@ class Uploads:
                 raise UploadError(413, "The piece is larger than the server takes at once.")
             if received + len(piece) > data["size"]:
                 raise UploadError(400, "The piece goes past the end of the file.")
-            try:
-                with open(part, "ab") as f:
-                    f.write(piece)
-            except OSError as e:  # part of the piece may be written: cut back, so [received] is what the phone was told
+            with full_as(UploadError):
                 try:
-                    os.truncate(part, received)
-                except OSError:
-                    pass  # the phone asks for the count again at the next 409
-                if is_full(e):
-                    raise UploadError(507, DISK_FULL) from e
-                raise
+                    with open(part, "ab") as f:
+                        f.write(piece)
+                except OSError:  # part of the piece may be written: cut back, so [received] is what the phone was told
+                    with suppress(OSError):  # the phone asks for the count again at the next 409
+                        os.truncate(part, received)
+                    raise
         return self.view(uid)
 
     def suffix(self, uid: str) -> str:

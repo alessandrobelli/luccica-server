@@ -25,7 +25,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from .disk import DISK_FULL, free_bytes, is_full
+from .disk import free_bytes, full_as
 from .jsonfile import read_json, write_json
 
 MAX_MANIFEST = 1024 ** 2
@@ -157,20 +157,12 @@ class Library:
                 story["updatedAt"] = min(sent, max(self.clock(), newest + 1))
             if mark and mark["at"] >= story["updatedAt"]:
                 raise _is_gone(mark)
-            if known and known["updatedAt"] >= story["updatedAt"]:
-                if known != story:
-                    return {"kept": "server", "story": known}
-                # the same one again: its answer was lost on the way. Its files are checked again, one may be damaged
-                lacking = self._lacking(story_id, known["files"])
-                if lacking:
-                    raise LibraryError(409, "The server does not have every file of this story yet.", missing=lacking)
+            if known and known["updatedAt"] >= story["updatedAt"] and known != story:
+                return {"kept": "server", "story": known}
+            if lacking := self._lacking(story_id, story["files"]):  # also of the same one again: a file may be damaged by now
+                raise LibraryError(409, "The server does not have every file of this story yet.", missing=lacking)
+            if known == story:  # its answer was lost on the way
                 return {"kept": "yours", "story": known}
-            files = story["files"]
-            missing = sorted(name for name, f in files.items() if not self._path(story_id, f["sha256"]).is_file())
-            if missing:
-                raise LibraryError(409, "The server does not have every file of this story yet.", missing=missing)
-            if any(self._path(story_id, f["sha256"]).stat().st_size != f["bytes"] for f in files.values()):
-                raise _does_not_fit("the size of a file")
             with _disk():
                 write_json(self._folders / story_id / "story.json", story)
                 self._stories[story_id] = story
@@ -288,10 +280,9 @@ def _unlink(path: Path) -> bool:
 def _disk():
     """A drive that is full, or gone, in words for the phone."""
     try:
-        yield
+        with full_as(LibraryError):
+            yield
     except OSError as e:
-        if is_full(e):
-            raise LibraryError(507, DISK_FULL) from e
         raise LibraryError(503, "The server could not use the folder it keeps stories in.") from e
 
 
