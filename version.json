@@ -1,5 +1,5 @@
 {
-  "version": "0.5.0",
-  "date": "2026-12-08",
-  "notes": "The setup and the server now open in their own windows, in a Windows 95 style, with no console behind them. The setup's bar moves only for real progress, and Stop ends a step cleanly. Starting the server again while it runs brings up its window. Every install gets the same files: the packages are checked by their hashes and the models are downloaded at fixed versions. A Report a problem link on the server's page."
+  "version": "0.6.0",
+  "date": "2026-12-18",
+  "notes": "Your books on all your phones: the server keeps your shelf, so a new phone gets every story and your place in it, then the audio on Wi-Fi (app 0.4.0 or later). The server's page lists the books on this computer with the space each one takes, and can delete them. Sending a book goes on from where it stopped, a full drive gets a clear answer, and long books' word lists over 1 MB are accepted."
 }

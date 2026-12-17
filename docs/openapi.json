@@ -3,7 +3,7 @@
   "info": {
     "title": "Raccontami sync server",
     "description": "The server of [Raccontami](https://github.com/alessandrobelli/raccontami-server): it times an\naudiobook to its text word by word, narrates a text with a voice, and keeps where a reader stopped.\n\nEvery request except `GET /v1/hello` needs `Authorization: Bearer <token>`. The server speaks HTTPS\nwith a certificate it made itself: see the guide pages for how a client pins it. Errors are\n`{\"detail\": \"<sentence>\"}`. Routes tagged *Server page* are for the server's own page and may change.",
-    "version": "0.5.0"
+    "version": "0.6.0"
   },
   "servers": [
     {
