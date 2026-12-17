@@ -53,7 +53,7 @@ jobs:
         shell: pwsh
         run: |
           $exe = (Resolve-Path installer\output\Raccontami-Server-Setup.exe).Path
-          $mp = Get-ChildItem "C:\ProgramData\Microsoft\Windows Defender\Platform" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+          $mp = Get-ChildItem "C:\ProgramData\Microsoft\Windows Defender\Platform" -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "^\d+(\.\d+)+" -and (Test-Path (Join-Path $_.FullName "MpCmdRun.exe")) } | Sort-Object { [version]($_.Name -replace "-.*") } -Descending | Select-Object -First 1
           if (-not $mp) { Write-Host "::warning::Microsoft Defender is not available on this runner: no scan"; exit 0 }
           Get-MpComputerStatus | Select-Object AMServiceEnabled, AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureVersion | Format-List
           & (Join-Path $mp.FullName "MpCmdRun.exe") -Scan -ScanType 3 -File $exe -DisableRemediation
