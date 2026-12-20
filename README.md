@@ -39,7 +39,7 @@ on real hardware yet; reports welcome.
 
 ### Windows
 
-1. **Download [Raccontami-Server-Setup.exe](https://github.com/alessandrobelli/raccontami-server/releases/download/installer/Raccontami-Server-Setup.exe)**
+1. **Download [Luccica-Server-Setup.exe](https://github.com/alessandrobelli/raccontami-server/releases/download/installer/Luccica-Server-Setup.exe)**
    and open it. If *Windows protected your PC* appears, click **More info**, then **Run anyway**: the
    installer is [not signed](#code-signing-policy).
 2. **Follow its pages.** The usual answers are already filled in.
@@ -67,7 +67,7 @@ cd raccontami-server
 powershell -ExecutionPolicy Bypass -File install\install-windows.ps1 -RaccontamiHome D:\raccontami -ModelsDir E:\raccontami-models
 ```
 
-**Scripted**, with the `.exe`: `Raccontami-Server-Setup.exe /SILENT /DIR="D:\raccontami" /MODELSDIR="E:\raccontami-models"`.
+**Scripted**, with the `.exe`: `Luccica-Server-Setup.exe /SILENT /DIR="D:\raccontami" /MODELSDIR="E:\raccontami-models"`.
 
 ### Linux
 
@@ -219,7 +219,8 @@ copies: its audio is one file for both.
 
 Settings, token, certificate, jobs and narrators are kept. An install from before the rename ("Raccontami
 server") becomes **Lùccica server** in the Start menu and in Windows' installed apps; its folder, its
-firewall rule ("Raccontami 8765") and the installer's file name keep the old name.
+firewall rule ("Raccontami 8765") keep the old name. The release still has the installer under its old
+name too, `Raccontami-Server-Setup.exe`: the same file.
 
 ### Removing it
 
@@ -440,7 +441,7 @@ check that your download is that build, compare its SHA-256 with `SHA256.txt` on
 PowerShell, in your downloads folder:
 
 ```powershell
-Get-FileHash .\Raccontami-Server-Setup.exe
+Get-FileHash .\Luccica-Server-Setup.exe
 ```
 
 If the installer is signed later, only that GitHub build will be signed, and each release only after

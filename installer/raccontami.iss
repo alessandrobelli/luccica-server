@@ -33,8 +33,9 @@
 ; /DTestBuild: an installer for tests, registered apart from a real install on the same PC (its own entry in
 ; Windows' installed apps and its own Start menu group), so a test never replaces or removes the real one
 ; OldTitle: the name before the rename, whose Start menu folder and shortcuts an update removes ([InstallDelete]).
-; The AppId, the default folder, the firewall rule's name and this installer's file name keep the old name, so an
-; update still finds and replaces what an earlier version installed.
+; The AppId, the default folder and the firewall rule's name keep the old name, so an update still finds and
+; replaces what an earlier version installed. The release also has this file under its old name,
+; Raccontami-Server-Setup.exe (.github/workflows/installer.yml, OLD_INSTALLER), for links to it.
 #ifdef TestBuild
   #define AppIdGuid "{{B0C6E2A4-5D1F-4E8B-9A3C-7F2D1E6B4A90}"
   #define AppTitle "Lùccica server (test build)"
@@ -73,7 +74,7 @@ SolidCompression=yes
 SetupLogging=yes
 UninstallDisplayName={#AppTitle}
 OutputDir=output
-OutputBaseFilename=Raccontami-Server-Setup
+OutputBaseFilename=Luccica-Server-Setup
 
 [Messages]
 SelectDirLabel3=Setup will put the Lùccica server in the following folder: its code, its own Python and ffmpeg, and its Python packages (about 15 GB).

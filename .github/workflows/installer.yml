@@ -1,8 +1,9 @@
 name: Windows installer
 
-# Builds installer\output\Raccontami-Server-Setup.exe on a clean Windows machine with a pinned Inno Setup,
+# Builds installer\output\Luccica-Server-Setup.exe on a clean Windows machine with a pinned Inno Setup,
 # scans it with Microsoft Defender's on-demand scanner, and keeps it as a download of this run.
-# It does not publish it: the release file is replaced by hand, after a test install on a clean PC.
+# It does not publish it: the release files are replaced by hand, after a test install on a clean PC
+# (docs/installer-test.md). Each download holds the installer under both names, see OLD_INSTALLER.
 # A file scan only finds known signatures; it would not catch a behaviour detection (see docs/installer-test.md).
 # It also builds the same server as a Windows app package (installer\build-package.ps1, unsigned, the local
 # identity) from the Python the installer build assembled, and keeps it as a third download.
@@ -25,6 +26,11 @@ permissions:
 env:
   INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe
   INNO_SHA256: A549929319F9120716677C685535CA4671E4B937B5FDC87E2585F32D8EB30E8C
+  INSTALLER: Luccica-Server-Setup.exe  # installer\raccontami.iss, OutputBaseFilename
+  # The name before the rename, published beside the new one as a byte-identical copy (made after the scan and
+  # after the signing), so links to .../releases/download/installer/Raccontami-Server-Setup.exe keep working:
+  # README copies in installed servers' folders, older pages and search results. Drop it once nothing uses it.
+  OLD_INSTALLER: Raccontami-Server-Setup.exe
 
 jobs:
   build:
@@ -52,7 +58,7 @@ jobs:
       - name: Defender file scan
         shell: pwsh
         run: |
-          $exe = (Resolve-Path installer\output\Raccontami-Server-Setup.exe).Path
+          $exe = (Resolve-Path installer\output\$env:INSTALLER).Path
           $mp = Get-ChildItem "C:\ProgramData\Microsoft\Windows Defender\Platform" -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "^\d+(\.\d+)+" -and (Test-Path (Join-Path $_.FullName "MpCmdRun.exe")) } | Sort-Object { [version]($_.Name -replace "-.*") } -Descending | Select-Object -First 1
           if (-not $mp) { Write-Host "::warning::Microsoft Defender is not available on this runner: no scan"; exit 0 }
           Get-MpComputerStatus | Select-Object AMServiceEnabled, AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureVersion | Format-List
@@ -61,13 +67,26 @@ jobs:
           if ($LASTEXITCODE) { Write-Host "::warning::The Defender scan could not run (exit $LASTEXITCODE)" }
           "SHA-256: $((Get-FileHash $exe).Hash)" | Tee-Object -FilePath installer\output\SHA256.txt
 
+      - name: The old name, a copy of the same file
+        shell: pwsh
+        run: |
+          Copy-Item installer\output\$env:INSTALLER installer\output\$env:OLD_INSTALLER
+          if ((Get-FileHash installer\output\$env:INSTALLER).Hash -ne (Get-FileHash installer\output\$env:OLD_INSTALLER).Hash) { throw "The copy differs" }
+
       # the installer alone in its artifact: SignPath signs that one (its id), and the checksum is a second one
       - name: Keep the installer
         id: unsigned
         uses: actions/upload-artifact@v4
         with:
-          name: Raccontami-Server-Setup
-          path: installer/output/Raccontami-Server-Setup.exe
+          name: Luccica-Server-Setup
+          path: installer/output/${{ env.INSTALLER }}
+          if-no-files-found: error
+
+      - name: Keep the installer under its old name
+        uses: actions/upload-artifact@v4
+        with:
+          name: Raccontami-Server-Setup-old-name
+          path: installer/output/${{ env.OLD_INSTALLER }}
           if-no-files-found: error
 
       - name: Keep its checksum
@@ -89,7 +108,7 @@ jobs:
       - name: Keep the package
         uses: actions/upload-artifact@v4
         with:
-          name: Raccontami-Server-package
+          name: Luccica-Server-package
           path: installer/output/*.msix
           if-no-files-found: error
 
@@ -113,18 +132,21 @@ jobs:
         if: env.SIGN == 'true'
         shell: pwsh
         run: |
-          $exe = (Resolve-Path installer\signed\Raccontami-Server-Setup.exe).Path
+          $exe = (Resolve-Path installer\signed\$env:INSTALLER).Path
           $sig = Get-AuthenticodeSignature $exe
           if ($sig.Status -ne 'Valid') { throw "The signed installer's signature is $($sig.Status)" }
           if ($sig.SignerCertificate.Subject -notmatch 'SignPath Foundation') { throw "Signed by $($sig.SignerCertificate.Subject), not SignPath Foundation" }
           "Signed by: $($sig.SignerCertificate.Subject)"
           "SHA-256: $((Get-FileHash $exe).Hash)" | Tee-Object -FilePath installer\signed\SHA256.txt
+          # signed once, under the new name; the old name is a copy of the signed file
+          Copy-Item $exe installer\signed\$env:OLD_INSTALLER
 
       - if: env.SIGN == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: Raccontami-Server-Setup-signed
+          name: Luccica-Server-Setup-signed
           path: |
-            installer/signed/Raccontami-Server-Setup.exe
+            installer/signed/${{ env.INSTALLER }}
+            installer/signed/${{ env.OLD_INSTALLER }}
             installer/signed/SHA256.txt
           if-no-files-found: error

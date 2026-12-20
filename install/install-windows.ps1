@@ -79,7 +79,7 @@ function Add-ModelsSetting($file, $folder, $usual) {
 }
 
 Step "Checking the computer"
-$setupHint = "Or use the installer (Raccontami-Server-Setup.exe, the Luccica server's), which brings its own: see the README."
+$setupHint = "Or use the installer (Luccica-Server-Setup.exe), which brings its own: see the README."
 if ($Python) {
     # a Python of the server's own, given by the caller
     try { $py = (& $Python -c "import sys; print(sys.executable if sys.version_info[:2] == (3, 12) else '')") } catch { $py = $null }

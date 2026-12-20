@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SignPath artifact configuration for the Windows installer: paste it into the SignPath project as the
      artifact configuration with the slug "installer". GitHub hands SignPath the installer as a zip
-     (actions/upload-artifact), so the root is a zip-file holding the one .exe to sign. -->
+     (actions/upload-artifact), so the root is a zip-file holding the one .exe to sign. The workflow copies
+     the signed file to the old name, Raccontami-Server-Setup.exe, afterwards: only this name is signed. -->
 <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
   <zip-file>
-    <pe-file path="Raccontami-Server-Setup.exe">
+    <pe-file path="Luccica-Server-Setup.exe">
       <authenticode-sign/>
     </pe-file>
   </zip-file>

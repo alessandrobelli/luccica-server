@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Builds the Windows installer, installer\output\Raccontami-Server-Setup.exe. Runs on the developer's PC or
+  Builds the Windows installer, installer\output\Luccica-Server-Setup.exe. Runs on the developer's PC or
   on GitHub (.github\workflows\installer.yml), never on users' PCs.
 
   It downloads the Python that goes inside the installer (python.org's NuGet package and its Tcl/Tk part,
@@ -68,4 +68,4 @@ $version = (Get-Content (Join-Path $Repo "version.json") -Raw | ConvertFrom-Json
 Write-Host "compiling the installer for version $version"
 & $Iscc "/DAppVersion=$version" "/DRepo=$Repo" "/DPythonDir=$python" (Join-Path $Here "raccontami.iss")
 if ($LASTEXITCODE) { throw "Inno Setup failed" }
-Get-Item (Join-Path $Here "output\Raccontami-Server-Setup.exe") | ForEach-Object { "{0}  {1:N1} MB" -f $_.FullName, ($_.Length / 1MB) }
+Get-Item (Join-Path $Here "output\Luccica-Server-Setup.exe") | ForEach-Object { "{0}  {1:N1} MB" -f $_.FullName, ($_.Length / 1MB) }

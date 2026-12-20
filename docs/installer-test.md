@@ -1,6 +1,6 @@
 # Testing the Windows installer before a release
 
-Do this before a new `Raccontami-Server-Setup.exe` (the Lùccica server's installer keeps that file name) replaces the one on the release `installer`. Scanning the
+Do this before a new `Luccica-Server-Setup.exe` replaces the one on the release `installer`. Scanning the
 file is not enough: Defender's behaviour monitoring blocked the old `.cmd` only while it ran
 (*Trojan:PowerShell/Sacepos.C*).
 
@@ -55,7 +55,14 @@ before the Python packages and models (about 35 GB).
 ## Building
 
 `installer\build.ps1 -Iscc <path to ISCC.exe>` builds it locally (Inno Setup 6.7.4). The *Windows installer*
-workflow builds the same file on GitHub, scans it, and keeps it with its SHA-256 as a download of the run.
+workflow builds the same file on GitHub, scans it, and keeps it with its SHA-256 as a download of the run, also
+under the old name `Raccontami-Server-Setup.exe` (a copy, made after signing when it signs).
+
+Publish both names, so links to the old one keep working:
+
+```powershell
+gh release upload installer Luccica-Server-Setup.exe Raccontami-Server-Setup.exe SHA256.txt --clobber
+```
 
 ## The Windows app package (MSIX)
 
