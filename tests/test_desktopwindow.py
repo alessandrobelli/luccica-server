@@ -8,6 +8,7 @@ import threading
 import time
 import unittest
 
+import quiet_desktop  # noqa: F401  keeps the windows these tests open off the user's desktop
 from raccontami_sync import desktopwindow
 
 

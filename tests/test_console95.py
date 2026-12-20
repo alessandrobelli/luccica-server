@@ -3,6 +3,7 @@
 The installer's setup window (raccontami_sync/console95.py): what it reads in a step's output, and that every
 line it draws fits the console."""
 
+import subprocess
 import sys
 import time
 import unittest
@@ -251,7 +252,8 @@ class StopTest(unittest.TestCase):
         self.folder = Path(tempfile.mkdtemp())
         self.pid_file = self.folder / "grandchild.pid"
         self.screen = console95.Screen(["info"], ["Long step"], self.folder / "log.txt", fancy=False, out=io.StringIO())
-        code = ("import subprocess, sys, time; "
+        self.screen.child_flags = subprocess.CREATE_NO_WINDOW  # as the real setup window starts its steps: no console flashes up
+        code =("import subprocess, sys, time; "
                 "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
                 f"open(r'{self.pid_file}', 'w').write(str(p.pid)); time.sleep(60)")
         self.result = []

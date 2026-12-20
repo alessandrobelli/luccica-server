@@ -9,6 +9,7 @@ import time
 import unittest
 from pathlib import Path
 
+import quiet_desktop  # noqa: F401  keeps the windows these tests open off the user's desktop
 from raccontami_sync import setupwindow
 
 

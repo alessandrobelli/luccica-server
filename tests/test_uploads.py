@@ -306,7 +306,8 @@ def run_in_a_home(script: str) -> dict:
                    RACCONTAMI_TOKEN="test", PYTHONIOENCODING="utf-8")
         Path(env["RACCONTAMI_DATA"]).mkdir()
         done = subprocess.run([sys.executable, "-c", script], cwd=REPO, env=env, capture_output=True, text=True,
-                              encoding="utf-8", check=False)
+                              encoding="utf-8", check=False,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # no console flashes up on Windows
     line = next((l for l in done.stdout.splitlines() if l.startswith("RESULT ")), None)
     if line is None:
         raise AssertionError(f"the routes could not be tried:\n{done.stdout}\n{done.stderr}")
