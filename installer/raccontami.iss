@@ -1,4 +1,4 @@
-; The Raccontami server's Windows installer. Built by installer\build.ps1, which passes:
+; The Lùccica server's Windows installer (the Raccontami server before the rename). Built by installer\build.ps1, which passes:
 ;   AppVersion  from version.json
 ;   Repo        the repository folder (the server's code is taken from there)
 ;   PythonDir   the Python assembled for the installer (python.org's NuGet package + Tcl/Tk)
@@ -32,12 +32,17 @@
 
 ; /DTestBuild: an installer for tests, registered apart from a real install on the same PC (its own entry in
 ; Windows' installed apps and its own Start menu group), so a test never replaces or removes the real one
+; OldTitle: the name before the rename, whose Start menu folder and shortcuts an update removes ([InstallDelete]).
+; The AppId, the default folder, the firewall rule's name and this installer's file name keep the old name, so an
+; update still finds and replaces what an earlier version installed.
 #ifdef TestBuild
   #define AppIdGuid "{{B0C6E2A4-5D1F-4E8B-9A3C-7F2D1E6B4A90}"
-  #define AppTitle "Raccontami server (test build)"
+  #define AppTitle "Lùccica server (test build)"
+  #define OldTitle "Raccontami server (test build)"
 #else
   #define AppIdGuid "{{7791F22F-AA41-462E-8A3A-2EEC6F757AB3}"
-  #define AppTitle "Raccontami server"
+  #define AppTitle "Lùccica server"
+  #define OldTitle "Raccontami server"
 #endif
 
 [Setup]
@@ -45,12 +50,14 @@ AppId={#AppIdGuid}
 AppName={#AppTitle}
 AppVersion={#AppVersion}
 AppVerName={#AppTitle} {#AppVersion}
-AppPublisher=Raccontami
+AppPublisher=Brage Studio
 AppPublisherURL=https://github.com/alessandrobelli/raccontami-server
 AppSupportURL=https://github.com/alessandrobelli/raccontami-server#troubleshooting
 DefaultDirName={%USERPROFILE}\raccontami
 DefaultGroupName={#AppTitle}
 DisableProgramGroupPage=yes
+; not the folder an earlier version made: that one has the old name, and [InstallDelete] removes it
+UsePreviousGroup=no
 DirExistsWarning=no
 UsePreviousAppDir=yes
 PrivilegesRequired=lowest
@@ -69,7 +76,7 @@ OutputDir=output
 OutputBaseFilename=Raccontami-Server-Setup
 
 [Messages]
-SelectDirLabel3=Setup will put the Raccontami server in the following folder: its code, its own Python and ffmpeg, and its Python packages (about 15 GB).
+SelectDirLabel3=Setup will put the Lùccica server in the following folder: its code, its own Python and ffmpeg, and its Python packages (about 15 GB).
 SelectDirBrowseLabel=To continue, click Next. Nothing is installed in Windows itself.
 
 [Tasks]
@@ -93,16 +100,28 @@ Source: "{#FfmpegUrl}"; DestName: "ffmpeg.7z"; DestDir: "{tmp}\ffmpeg"; External
   Flags: external download extractarchive recursesubdirs ignoreversion deleteafterinstall; Check: NeedFfmpeg
 
 [Icons]
-Name: "{app}\Raccontami server (no window)"; Filename: "{app}\env\Scripts\pythonw.exe"; Parameters: "-m raccontami_sync.background --home ""{app}"""; WorkingDir: "{app}\raccontami-server"; Comment: "Starts the Raccontami server without a window; its icon next to the clock stops it"
-Name: "{group}\Raccontami server"; Filename: "{app}\env\Scripts\pythonw.exe"; Parameters: "-m raccontami_sync.background --home ""{app}"" --window"; WorkingDir: "{app}\raccontami-server"; Comment: "Starts the Raccontami server and opens its window; closing the window leaves it next to the clock"
-Name: "{group}\Raccontami server (console)"; Filename: "{app}\start-server.bat"; WorkingDir: "{app}"; Comment: "Starts the Raccontami server in a console window; closing it stops the server"
-Name: "{group}\Raccontami server folder"; Filename: "{app}"
-Name: "{group}\Uninstall Raccontami server"; Filename: "{uninstallexe}"
-Name: "{userstartup}\Raccontami server"; Filename: "{app}\env\Scripts\pythonw.exe"; Parameters: "-m raccontami_sync.background --home ""{app}"""; WorkingDir: "{app}\raccontami-server"; Tasks: startatlogin
+Name: "{app}\Lùccica server (no window)"; Filename: "{app}\env\Scripts\pythonw.exe"; Parameters: "-m raccontami_sync.background --home ""{app}"""; WorkingDir: "{app}\raccontami-server"; Comment: "Starts the Lùccica server without a window; its icon next to the clock stops it"
+Name: "{group}\Lùccica server"; Filename: "{app}\env\Scripts\pythonw.exe"; Parameters: "-m raccontami_sync.background --home ""{app}"" --window"; WorkingDir: "{app}\raccontami-server"; Comment: "Starts the Lùccica server and opens its window; closing the window leaves it next to the clock"
+Name: "{group}\Lùccica server (console)"; Filename: "{app}\start-server.bat"; WorkingDir: "{app}"; Comment: "Starts the Lùccica server in a console window; closing it stops the server"
+Name: "{group}\Lùccica server folder"; Filename: "{app}"
+Name: "{group}\Uninstall Lùccica server"; Filename: "{uninstallexe}"
+Name: "{userstartup}\Lùccica server"; Filename: "{app}\env\Scripts\pythonw.exe"; Parameters: "-m raccontami_sync.background --home ""{app}"""; WorkingDir: "{app}\raccontami-server"; Tasks: startatlogin
 
 [InstallDelete]
-; the console shortcut's earlier name
-Type: files; Name: "{group}\Raccontami server (with a window).lnk"
+; the shortcuts of an install made before the rename, each by its name (no wildcard), then their Start menu folder
+; when nothing else is left in it. The start-at-login shortcut comes back under the new name while that task is ticked.
+Type: files; Name: "{autoprograms}\{#OldTitle}\Raccontami server.lnk"
+Type: files; Name: "{autoprograms}\{#OldTitle}\Raccontami server (console).lnk"
+Type: files; Name: "{autoprograms}\{#OldTitle}\Raccontami server folder.lnk"
+Type: files; Name: "{autoprograms}\{#OldTitle}\Uninstall Raccontami server.lnk"
+; the console shortcut's name before that
+Type: files; Name: "{autoprograms}\{#OldTitle}\Raccontami server (with a window).lnk"
+Type: dirifempty; Name: "{autoprograms}\{#OldTitle}"
+#ifndef TestBuild
+; a test build had the same start-at-login name as a real install: it leaves the real one's alone
+Type: files; Name: "{userstartup}\Raccontami server.lnk"
+#endif
+Type: files; Name: "{app}\Raccontami server (no window).lnk"
 
 [Run]
 Filename: "{app}\env\Scripts\pythonw.exe"; Parameters: "-m raccontami_sync.background --home ""{app}"" --window"; WorkingDir: "{app}\raccontami-server"; Description: "Start the server now (its window shows how to connect the phone)"; Flags: postinstall nowait skipifsilent; Check: InstallSucceeded
@@ -265,6 +284,7 @@ begin
     Result := Copy(Output.StdOut[0], 2, Pos('","', Output.StdOut[0]) - 2);
 end;
 
+{ keeps the name from before the rename: an update and the uninstaller find the rule an earlier version added by it }
 function RuleName(Port: Integer): String;
 begin
   Result := 'Raccontami ' + IntToStr(Port);
@@ -691,7 +711,7 @@ begin
       end;
     wpFinished:
       begin
-        WizardForm.FinishedHeadingLabel.Caption := 'The Raccontami server is updated';
+        WizardForm.FinishedHeadingLabel.Caption := 'The Lùccica server is updated';
         WizardForm.FinishedLabel.Caption := 'The update is finished. Your settings, jobs and the phone''s pairing were kept.';
       end;
   end;
@@ -862,7 +882,7 @@ begin
   if (Named > 0) or (Requested > 0) then
   begin
     if IsPython(Name) then
-      Result := 'Port ' + IntToStr(ServerPort) + ' is in use by ' + Name + ', probably the Raccontami server. Stop it first: its icon ' +
+      Result := 'Port ' + IntToStr(ServerPort) + ' is in use by ' + Name + ', probably the Lùccica server (the Raccontami server before). Stop it first: its icon ' +
         'next to the clock, Stop the server. Then click Back and Next.'
     else
       SuppressibleMsgBox('Port ' + IntToStr(ServerPort) + ', the server''s port, is used by ' + Name + '. The server can start only when ' +
@@ -871,10 +891,10 @@ begin
   end;
   if IsPython(Name) then
     if WizardSilent or (MsgBox('Port 8765 is used by ' + Name + '.' + #13#10#13#10 +
-         'If that is the Raccontami server, click No, stop it (its icon next to the clock, Stop the server), then click Back and Next.' + #13#10#13#10 +
+         'If that is the Lùccica server (the Raccontami server before), click No, stop it (its icon next to the clock, Stop the server), then click Back and Next.' + #13#10#13#10 +
          'If it is another program, click Yes: the server will use the next free port.', mbConfirmation, MB_YESNO) = IDNO) then
     begin
-      Result := 'Port 8765 is in use by ' + Name + '. If the Raccontami server is running, stop it (its icon next to the clock, ' +
+      Result := 'Port 8765 is in use by ' + Name + '. If the Lùccica server (the Raccontami server before) is running, stop it (its icon next to the clock, ' +
         'Stop the server), then click Back and Next.';
       Exit;
     end;
@@ -965,7 +985,7 @@ begin
   if not WizardSilent then
     MsgBox('Windows will now ask for permission to change its firewall.' + #13#10#13#10 +
       'The prompt names "Network Command Shell": that is netsh, Windows'' own firewall tool, published by Microsoft. ' +
-      'It adds one rule, "' + RuleName(ServerPort) + '": phones on your home network may reach the Raccontami server on port ' +
+      'It adds one rule, "' + RuleName(ServerPort) + '": phones on your home network may reach the Lùccica server on port ' +
       IntToStr(ServerPort) + '. Nothing else changes, and nothing outside your network can reach it.' + #13#10#13#10 +
       'Click Yes in Windows'' prompt. Its "Show more details" shows the exact rule.', mbInformation, MB_OK);
   ShellExec('runas', ExpandConstant('{sys}\netsh.exe'),
@@ -1005,7 +1025,7 @@ begin
   Name := ProgramName(ListenerPid(UninstallPort));
   if IsPython(Name) then
   begin
-    SuppressibleMsgBox('Port ' + IntToStr(UninstallPort) + ' is in use by ' + Name + ': the Raccontami server seems to be running. ' +
+    SuppressibleMsgBox('Port ' + IntToStr(UninstallPort) + ' is in use by ' + Name + ': the Lùccica server seems to be running. ' +
       'Stop it first: its icon next to the clock, Stop the server. Then uninstall again.', mbError, MB_OK, IDOK);
     Result := False;
   end;

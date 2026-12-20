@@ -1,6 +1,6 @@
 # Testing the Windows installer before a release
 
-Do this before a new `Raccontami-Server-Setup.exe` replaces the one on the release `installer`. Scanning the
+Do this before a new `Raccontami-Server-Setup.exe` (the Lùccica server's installer keeps that file name) replaces the one on the release `installer`. Scanning the
 file is not enough: Defender's behaviour monitoring blocked the old `.cmd` only while it ran
 (*Trojan:PowerShell/Sacepos.C*).
 
@@ -39,7 +39,12 @@ before the Python packages and models (about 35 GB).
    ```
 6. Run the installer again over the same folder: no models question, nothing downloaded again. Click **Stop**
    during a step: after Yes the window closes, and Task Manager shows no `python.exe` of the step.
-7. Uninstall from **Settings → Apps**: the folder holds only what you chose to keep.
+7. **Over an install from before the rename** (0.6.0 or earlier, "Raccontami server", with *Start the server when I
+   log in* ticked): install the new one over it. The Start menu then has only the folder **Lùccica server**, the
+   Startup folder (`shell:startup`) only `Lùccica server.lnk`, and **Settings → Apps** one entry, **Lùccica server**,
+   by Brage Studio. The firewall rule keeps its name, `Raccontami 8765`.
+8. Uninstall from **Settings → Apps**: the folder holds only what you chose to keep, and no Start menu folder of
+   either name is left.
 
 ## When Defender flags it
 
