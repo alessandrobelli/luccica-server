@@ -7,7 +7,7 @@ Put the server's address and token at the top, then run `python narrate.py story
 newer, nothing to install).
 
 ```python
-"""Narrates a text file with a Raccontami server: narration.m4a and narration.json."""
+"""Narrates a text file with a Lùccica server: narration.m4a and narration.json."""
 
 import contextlib
 import hashlib
@@ -90,7 +90,7 @@ class Server:
 
 
 def split_book(raw: str) -> tuple[list[str], list[int]]:
-    """Tokens and the first token of each paragraph, split the way the Raccontami app does."""
+    """Tokens and the first token of each paragraph, split the way the Lùccica app does."""
     text = raw.replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
     tokens, paragraphs = [], []
     for block in re.split(r"\n\s*\n", text):

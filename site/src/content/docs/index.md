@@ -1,9 +1,9 @@
 ---
-title: Build an app for the Raccontami server
-description: What the Raccontami server does, and what an app needs to work with it.
+title: Build an app for the Lùccica server
+description: What the Lùccica server does, and what an app needs to work with it.
 ---
 
-The Raccontami server runs on a reader's own computer, one with a graphics card, and has an HTTP API any
+The Lùccica server runs on a reader's own computer, one with a graphics card, and has an HTTP API any
 app can use. It is [open source](https://github.com/alessandrobelli/raccontami-server) (Apache 2.0).
 
 | Your app sends | The server answers with |

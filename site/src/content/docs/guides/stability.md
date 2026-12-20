@@ -26,5 +26,5 @@ which you can feed to a code generator. A running server serves its own at `/ope
 ## Changing the server
 
 After changing a route, run `python tools/export_openapi.py` with the server's Python environment and commit
-`docs/openapi.json`; `tests/test_openapi.py` fails until you do. What older versions of the Raccontami app
+`docs/openapi.json`; `tests/test_openapi.py` fails until you do. What older versions of the Lùccica app
 expect is in [`docs/api.md`](https://github.com/alessandrobelli/raccontami-server/blob/main/docs/api.md).

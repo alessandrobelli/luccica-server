@@ -9,7 +9,7 @@ audio, so it works with an audiobook, a narration or no audio at all.
 ## The book's key
 
 Your app names the book with a **key**: 16 to 64 lower-case hex digits, the same on every device. A hash of
-the text is a good one; the Raccontami app uses the first 32 hex digits of the SHA-256 of the text it keeps.
+the text is a good one; the Lùccica app uses the first 32 hex digits of the SHA-256 of the text it keeps.
 Another app that prepares the text its own way gets another key, so positions are shared only between
 copies of your app.
 

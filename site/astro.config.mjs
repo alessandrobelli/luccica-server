@@ -10,8 +10,8 @@ export default defineConfig({
   base: '/raccontami-server',
   integrations: [
     starlight({
-      title: 'Raccontami server',
-      description: 'Build an app for the Raccontami server: sync audiobooks to their text, narrate texts, share reading positions.',
+      title: 'Lùccica server',
+      description: 'Build an app for the Lùccica server: sync audiobooks to their text, narrate texts, share reading positions.',
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/alessandrobelli/raccontami-server' }],
       editLink: { baseUrl: 'https://github.com/alessandrobelli/raccontami-server/edit/main/site/' },
       plugins: [

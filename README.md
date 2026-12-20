@@ -1,6 +1,6 @@
-# Raccontami server
+# Lùccica server
 
-The free companion program of **Raccontami**, the Android reading app that highlights each word of
+The free companion program of **Lùccica**, the Android reading app that highlights each word of
 a book as it is spoken. It runs on a PC with an NVIDIA graphics card.
 
 **The app works without it:** reading is free, and the phone can sync an audiobook by itself. The
@@ -57,7 +57,7 @@ on real hardware yet; reports welcome.
    installer again: what is done is kept. `setup-log.txt` in the server's folder has the details.
 3. Leave **Start the server now** ticked, then [connect the phone](#connect-this-phone).
 
-To start it later: Start menu, **Raccontami server**.
+To start it later: Start menu, **Lùccica server**.
 
 **From a clone**, with git, Python 3.12 and ffmpeg installed (`-ModelsDir` is optional):
 
@@ -165,12 +165,12 @@ Italian or Turkish. Each job can be:
 
 ### Window, icon or console (Windows)
 
-- **Window** (Start menu, **Raccontami server**): shows how to connect the phone and what happens.
+- **Window** (Start menu, **Lùccica server**): shows how to connect the phone and what happens.
   Closing it only hides it.
 - **Icon next to the clock** (maybe behind the small arrow there): its colour says working, on hold or idle. A click opens the window; the
   menu also puts everything on hold, continues it, and stops the server. Started at login, the server
   shows only this.
-- **Console** (Start menu, **Raccontami server (console)**, or `start-server.bat`): closing it stops
+- **Console** (Start menu, **Lùccica server (console)**, or `start-server.bat`): closing it stops
   the server.
 
 Only one server runs on a data folder.
@@ -217,11 +217,13 @@ copies: its audio is one file for both.
 - **Windows:** download the [installer](#windows) again and open it.
 - **From a clone, or on Linux:** `git pull`, then run the install script again.
 
-Settings, token, certificate, jobs and narrators are kept.
+Settings, token, certificate, jobs and narrators are kept. An install from before the rename ("Raccontami
+server") becomes **Lùccica server** in the Start menu and in Windows' installed apps; its folder, its
+firewall rule ("Raccontami 8765") and the installer's file name keep the old name.
 
 ### Removing it
 
-- **Windows:** **Settings → Apps → Installed apps → Raccontami server → Uninstall**. It asks before
+- **Windows:** **Settings → Apps → Installed apps → Lùccica server → Uninstall**. It asks before
   deleting the models and the data; keep the data to reinstall later without pairing again.
 - **Installed with a script:** stop the server, then delete the home folder, the clone and the models
   folder (`RACCONTAMI_MODELS` in `settings.txt`). On Windows, also delete the shortcut in

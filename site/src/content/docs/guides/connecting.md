@@ -19,7 +19,7 @@ Windows setup picks the next free one, and a reader can set `RACCONTAMI_PORT`. A
 {"app": "raccontami", "name": "Studio PC", "version": "0.5.0"}
 ```
 
-A server counts when this answers `200` with `"app": "raccontami"`. The Raccontami app asks every address
+A server counts when this answers `200` with `"app": "raccontami"` (the app's name before it was renamed; it stays). The Lùccica app asks every address
 of the phone's own private /24 networks on port 8765, 64 at a time with a timeout under a second, then
 ports 8766 to 8770 if nothing answers.
 

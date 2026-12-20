@@ -17,7 +17,7 @@ parts and [reading positions](/raccontami-server/guides/positions/).
 
 Keep the split once you have sent it: a sync file is only valid for the tokens it was made from.
 
-## Splitting the way the Raccontami app does
+## Splitting the way the Lùccica app does
 
 Any split works. Split like the app when the same text should give the same token numbers, and so the same
 jobs, in both. `split_book` in [A first narration](/raccontami-server/guides/first-narration/) does it:

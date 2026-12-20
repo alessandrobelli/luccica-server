@@ -41,7 +41,7 @@ Ask `GET /v1/jobs/{id}` every 5 seconds or so.
 - Treat a state you do not know as waiting: new ones may come.
 - A narration keeps its finished pieces when the server stops, and goes on from there later.
 - `404`: the server no longer knows the job. Send it again, and show your own words: this `detail` names a
-  button of the Raccontami app.
+  button of the Lùccica app.
 
 ## Getting the result
 
