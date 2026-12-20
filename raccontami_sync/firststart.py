@@ -264,7 +264,7 @@ def ask_home(suggested: str, from_exe: bool = False) -> str | None:
            "stories, narrations and paired phones carry over (this copy downloads its own programs into it)."
            if from_exe else "The suggestion is the drive with the most free space.")
     pressed, folder = _window(
-        "Raccontami server",
+        "Lùccica server",
         "Where should the server keep its files? They take about 35 GB: the programs it downloads, the models, "
         f"and your stories. {why} They stay there if the server is uninstalled.", folder=suggested)
     return folder if pressed and folder else None
@@ -283,13 +283,13 @@ def download_text(home: str, read=remembered) -> str:
 
 
 def ask_download(home: str, labels: list[str]) -> bool:
-    pressed, _ = _window("Raccontami server: setup", download_text(home), rows=downloads(labels),
+    pressed, _ = _window("Lùccica server: setup", download_text(home), rows=downloads(labels),
                          yes="Download", no="Not now")
     return pressed
 
 
 def tell(text: str) -> None:
-    _window("Raccontami server", text, no=None)
+    _window("Lùccica server", text, no=None)
 
 
 # ---------------------------------------------------------------- the start

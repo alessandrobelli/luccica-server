@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from . import formats
 
-DESCRIPTION = """The server of [Raccontami](https://github.com/alessandrobelli/raccontami-server): it times an
+DESCRIPTION = """The [Lùccica server](https://github.com/alessandrobelli/raccontami-server), the companion of the Lùccica app: it times an
 audiobook to its text word by word, narrates a text with a voice, and keeps where a reader stopped.
 
 Every request except `GET /v1/hello` needs `Authorization: Bearer <token>`. The server speaks HTTPS
@@ -42,7 +42,7 @@ class Error(_Doc):
 
 
 class Hello(_Doc):
-    app: Literal["raccontami"] = Field(description="Always `raccontami`: how a search recognizes the server.")
+    app: Literal["raccontami"] = Field(description="Always `raccontami`, the app's name before it was renamed: how a search recognizes the server.")
     name: str = Field(description="The server's name, by default its computer's name.")
     version: str = Field(description="The server's version, such as `0.5.0`.")
 

@@ -29,7 +29,7 @@ import time
 import urllib.parse
 from dataclasses import dataclass, field
 
-TITLE = "Raccontami Server Setup"
+TITLE = "Lùccica Server Setup"
 TEAL, FACE, LIGHT, DARK = (0, 128, 128), (192, 192, 192), (255, 255, 255), (128, 128, 128)
 MUTED = (72, 72, 72)  # quieter text (steps not started, times): 5:1 on FACE; DARK is for bevel lines only
 BLACK, NAVY, RED, PRESSED = (0, 0, 0), (0, 0, 128), (128, 0, 0), (212, 212, 212)

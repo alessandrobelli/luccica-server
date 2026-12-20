@@ -71,7 +71,7 @@ class Tap:
 
 
 class DesktopWindow:
-    def __init__(self, title: str = "Raccontami server"):
+    def __init__(self, title: str = "Lùccica server"):
         self.title = title
         self.lock = threading.Lock()
         self.lines: collections.deque = collections.deque(maxlen=KEEP)  # (number, stamp, msg, kind)

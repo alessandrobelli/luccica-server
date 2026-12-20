@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs the Raccontami server on Linux with an NVIDIA GPU. Safe to run again:
+# Installs the Lùccica server (the Raccontami server before) on Linux with an NVIDIA GPU. Safe to run again:
 # whatever is already installed is kept, only what is missing is added.
 #
 #   RACCONTAMI_HOME=/srv/raccontami ./install/install-linux.sh [--skip-models] [--phone-models] [--service]
@@ -87,7 +87,7 @@ if [ "$chosen" = 1 ]; then export RACCONTAMI_MODELS="$M"; else unset RACCONTAMI_
 # finds the models folder it chose
 if [ ! -f "$SETTINGS" ]; then
   cat > "$SETTINGS" <<'EOS'
-# Settings of the Raccontami server: one per line, NAME=value. Lines starting with # are notes.
+# Settings of the Lùccica server: one per line, NAME=value. Lines starting with # are notes.
 # The installer only adds the models folder chosen when installing; it changes nothing else here.
 # The README lists every setting.
 # The server reads it when it starts: restart the server after a change.
@@ -147,7 +147,7 @@ step "Settings and start script"
 echo "$SETTINGS"
 cat > "$H/start-server.sh" <<EOS
 #!/usr/bin/env bash
-# Starts the Raccontami server (port 8765). Made by install-linux.sh, which writes it anew at every
+# Starts the Lùccica server (port 8765). Made by install-linux.sh, which writes it anew at every
 # run: settings go in settings.txt beside this file, not here.
 export RACCONTAMI_HOME="$H" PYTHONIOENCODING=utf-8 PYTHONUNBUFFERED=1
 cd "$REPO"
@@ -160,7 +160,7 @@ if [ "$SERVICE" = 1 ]; then
   step "systemd service"
   sudo tee /etc/systemd/system/raccontami.service >/dev/null <<EOS
 [Unit]
-Description=Raccontami server
+Description=Lùccica server
 After=network-online.target
 
 [Service]

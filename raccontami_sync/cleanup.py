@@ -88,14 +88,14 @@ def ask(home: str) -> int:
     gone, kept = targets(home_p, models, homes, data, False)
     shared = "".join(f" The models in {k} stay: other programs use that folder." for k in kept)
     yes, _ = _window(
-        "Raccontami server: remove the downloads",
+        "Lùccica server: remove the downloads",
         f"Remove what the setup downloaded? {gb(size(gone))}: the programs the server runs with and the models.{shared} "
         "The server stops first. To use it again, start it from the Start menu: the setup downloads them again.",
         yes="Remove", no="Cancel")
     if not yes:
         return 0
     stories, _ = _window(
-        "Raccontami server: your stories",
+        "Lùccica server: your stories",
         f"Also delete your stories, narrations and the server's token ({gb(size([data]))})? Phones connected to this "
         f"server would have to be connected again. If you keep them, they stay in {data}.",
         yes="Delete them too", no="Keep them")

@@ -61,7 +61,7 @@ def _tell(text: str) -> None:
     try:
         import ctypes
 
-        ctypes.windll.user32.MessageBoxW(None, text, "Raccontami server", 0x10)  # an error box with OK
+        ctypes.windll.user32.MessageBoxW(None, text, "Lùccica server", 0x10)  # an error box with OK
     except Exception:  # noqa: BLE001  no desktop: the log has it
         pass
 

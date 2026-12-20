@@ -60,7 +60,7 @@ class SettingsFileTest(unittest.TestCase):
         return install.Models(folder, chosen, from_env, None)
 
     def test_a_new_file_is_the_template(self):
-        self.assertIn("# Settings of the Raccontami server", install.settings_text(None, None, self.models(), USUAL))
+        self.assertIn("# Settings of the Lùccica server", install.settings_text(None, None, self.models(), USUAL))
 
     def test_a_new_file_names_a_chosen_folder_as_the_server_reads_it(self):
         text = install.settings_text(None, None, self.models("E:\\Modelli di Niccol\u00f2", True), USUAL)

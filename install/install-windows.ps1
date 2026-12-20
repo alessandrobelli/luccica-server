@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Installs the Raccontami server on Windows with an NVIDIA GPU. Safe to run again:
+  Installs the Luccica server (formerly Raccontami) on Windows with an NVIDIA GPU. Safe to run again:
   whatever is already installed is kept, only what is missing is added.
 
 .EXAMPLE
@@ -79,7 +79,7 @@ function Add-ModelsSetting($file, $folder, $usual) {
 }
 
 Step "Checking the computer"
-$setupHint = "Or use the installer (Raccontami-Server-Setup.exe), which brings its own: see the README."
+$setupHint = "Or use the installer (Raccontami-Server-Setup.exe, the Luccica server's), which brings its own: see the README."
 if ($Python) {
     # a Python of the server's own, given by the caller
     try { $py = (& $Python -c "import sys; print(sys.executable if sys.version_info[:2] == (3, 12) else '')") } catch { $py = $null }
@@ -171,7 +171,7 @@ if (-not (Test-Path $settings)) {
                   ForEach-Object { $Matches[1].Trim() })
     }
     @"
-# Settings of the Raccontami server: one per line, NAME=value. Lines starting with # are notes.
+# Settings of the Luccica server: one per line, NAME=value. Lines starting with # are notes.
 # The installer only adds the models folder chosen when installing; it changes nothing else here.
 # The README lists every setting.
 # The server reads it when it starts: stop the server and start it again after a change.
@@ -208,7 +208,7 @@ $portNamed = [bool]$Port
 if (-not $Port) { $Port = 8765 }
 $holder = Get-PortListener $Port
 if ($holder -and $holder -match '^python') {
-    Fail "Port $Port is in use by $holder, probably the Raccontami server. Stop it first (its icon next to the clock, Stop the server), then run this again."
+    Fail "Port $Port is in use by $holder, probably the Luccica server (Raccontami server before). Stop it first (its icon next to the clock, Stop the server), then run this again."
 } elseif ($holder -and -not $portNamed -and $fresh) {
     $free = 8766..8799 | Where-Object { -not (Get-PortListener $_) } | Select-Object -First 1
     if (-not $free) { Fail "Ports 8765 to 8799 are all in use. Free one, or set RACCONTAMI_PORT in $settings, then run this again." }
@@ -267,9 +267,9 @@ if (-not $PhoneModels -or $SkipPhoneModels) {
 Step "Settings and start script"
 Write-Host $settings
 Write-BatchFile $start @"
-rem Starts the Raccontami server (port $Port). Made by install-windows.ps1, which writes it anew at
+rem Starts the Luccica server (port $Port). Made by install-windows.ps1, which writes it anew at
 rem every run: settings go in settings.txt beside this file, not here.
-title Raccontami server
+title Luccica server
 set RACCONTAMI_HOME=$H
 set PYTHONIOENCODING=utf-8
 set PYTHONUNBUFFERED=1
@@ -287,7 +287,7 @@ $link = (New-Object -ComObject WScript.Shell).CreateShortcut($hidden)
 $link.TargetPath = (Join-Path (Split-Path $serverPy) "pythonw.exe")
 $link.Arguments = "-m raccontami_sync.background --home `"$H`""
 $link.WorkingDirectory = "$Repo"
-$link.Description = "Starts the Raccontami server without a window; its icon next to the clock stops it"
+$link.Description = "Starts the Luccica server without a window; its icon next to the clock stops it"
 $link.Save()
 Write-Host $hidden
 

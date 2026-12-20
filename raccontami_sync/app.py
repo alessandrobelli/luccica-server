@@ -1,4 +1,4 @@
-"""Raccontami sync server.
+"""Lùccica server (the Raccontami server before the rename): syncs and narrates for the app.
 
   POST /v1/jobs              multipart: audio=<file>, meta=<json {"lang","tokens"}>  -> {"id", "state"}
   GET  /v1/jobs/{id}         -> {"state","stage","progress","etaSeconds","error"}
@@ -124,7 +124,7 @@ def hm(seconds: float) -> str:
 
 LANG_NAMES = {code: lang["name"] for code, lang in languages.LANGUAGES.items()}
 # how the app names this server in its texts ("Narrate it on <name>"); the user can change it there too
-NAME = os.environ.get("RACCONTAMI_NAME") or __import__("platform").node() or "Raccontami server"
+NAME = os.environ.get("RACCONTAMI_NAME") or __import__("platform").node() or "Lùccica server"
 STAGE_NAMES = {"decode": "reading the audio", "transcribe": "listening (Whisper)", "match": "matching the text",
                "align": "timing the words", "narrate": "preparing the voice", "encode": "writing the audio file"}
 
@@ -444,10 +444,10 @@ async def _lifespan(_app):
     global _lock
     _lock = single.take(DATA)  # before anything looks at the jobs: see single.py
     if _lock is None:
-        log(f"NOT STARTED: a Raccontami server is already running on {DATA}. Use that one (its icon next to the "
+        log(f"NOT STARTED: a Lùccica server is already running on {DATA}. Use that one (its icon next to the "
             "clock, or its page); stop it first to start another")
         single.ring(DATA)  # brings the running one up, if it listens
-        raise RuntimeError("a Raccontami server is already running on this data folder")
+        raise RuntimeError("a Lùccica server is already running on this data folder")
     import asyncio
 
     from .serve import quiet_drops
@@ -517,10 +517,10 @@ async def _lifespan(_app):
     shown = startup(None if HIDDEN else TOKEN)
     if serverwindow.current:  # the start-up window first, then the Activity window opens under it
         serverwindow.current.status = lambda: (work_summary(), tray.own_url())
-        log_block(banner.render(startup(None)), window=(f"Raccontami Server {VERSION}", shown))
-        log(f"Raccontami server {VERSION} is running")
+        log_block(banner.render(startup(None)), window=(f"Lùccica Server {VERSION}", shown))
+        log(f"Lùccica server {VERSION} is running")
     else:
-        log(f"Raccontami server {VERSION} is running")
+        log(f"Lùccica server {VERSION} is running")
         log_block(banner.render(startup(None)), shown=banner.render(shown))
     # a later start from the Start menu or a shortcut shows this server instead of refusing (single.py)
     single.listen(DATA, desk.show if desk else lambda: webbrowser.open(tray.own_url()))
@@ -528,7 +528,7 @@ async def _lifespan(_app):
     if desk:  # the real window gets the token (in its fields, never in a log) and what it needs to act
         desk.status = lambda: (work_summary(), tray.own_url())
         desk.quit_server, desk.has_icon = stop_server, icon is not None
-        desk.block(f"Raccontami Server {VERSION}", startup(TOKEN), pair=pair)
+        desk.block(f"Lùccica Server {VERSION}", startup(TOKEN), pair=pair)
         if asked or icon is None:  # without an icon the window is the only way to see and stop the server
             desk.show()
     if icon is not None and HIDDEN and not (desk and asked):
@@ -544,7 +544,7 @@ async def _lifespan(_app):
         desk.stop()
 
 
-app = FastAPI(title="Raccontami sync server", version=VERSION, lifespan=_lifespan,
+app = FastAPI(title="Lùccica server", version=VERSION, lifespan=_lifespan,
               generate_unique_id_function=lambda route: route.name)  # the reference names a route by its function
 OPEN_PATHS = ("/v1/hello", "/")  # no token needed
 apidoc.install(app, OPEN_PATHS)  # the API reference: /openapi.json, the docs site (tools/export_openapi.py)
@@ -556,10 +556,10 @@ MAX_BODY = 64 * 1024 ** 2  # everything else, the text of a long book included
 app.add_middleware(Gate, token=TOKEN, open_paths=OPEN_PATHS, default_limit=MAX_BODY, limits={"/v1/jobs": MAX_UPLOAD})
 
 
-@app.get("/v1/hello", tags=["Connect"], summary="Is this a Raccontami server?", responses=apidoc.answers(apidoc.Hello))
+@app.get("/v1/hello", tags=["Connect"], summary="Is this a Lùccica server?", responses=apidoc.answers(apidoc.Hello))
 def hello():
     """No token needed: lets the app's "Search local network" recognize this server.
-    Says only that it is a Raccontami server, its name and version."""
+    Says only that it is a Lùccica server, its name and version. `app` stays `raccontami`, the name every app searches for."""
     return {"app": "raccontami", "name": NAME, "version": app.version}
 
 

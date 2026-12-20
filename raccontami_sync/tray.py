@@ -64,7 +64,7 @@ def _show_connect(rows, server: str, log, pair: str | None = None) -> None:
         log(f"  icon: the Connect window could not be shown ({type(e).__name__}: {e}); a plain box instead")
         import ctypes
 
-        ctypes.windll.user32.MessageBoxW(None, connect_window.as_text(rows), "Raccontami server", 0x40 | 0x10000)
+        ctypes.windll.user32.MessageBoxW(None, connect_window.as_text(rows), "Lùccica server", 0x40 | 0x10000)
 
 
 def why_not(platform=None, env=None) -> str | None:
@@ -125,7 +125,7 @@ class Tray:
         self.to_say = None
         try:
             if icon.HAS_NOTIFICATION:
-                icon.notify(message, "Raccontami server")
+                icon.notify(message, "Lùccica server")
         except Exception as e:  # noqa: BLE001  the menu and the page say the same
             self.log(f"  icon: could not show a notification ({type(e).__name__}: {e})")
 
@@ -137,7 +137,7 @@ class Tray:
             def clicked(icon, item):
                 message = work()
                 if message and icon.HAS_NOTIFICATION:
-                    icon.notify(message, "Raccontami server")
+                    icon.notify(message, "Lùccica server")
                 self._refresh()
             return clicked
 
@@ -172,7 +172,7 @@ class Tray:
         if kind != self.kind:
             self.kind = kind
             self.icon.icon = image(kind)
-        self.icon.title = f"Raccontami server ({self.name}): {text}"[:120]  # Windows cuts long tips
+        self.icon.title = f"Lùccica server ({self.name}): {text}"[:120]  # Windows cuts long tips
         self.icon.update_menu()
 
     def _run(self):
@@ -181,7 +181,7 @@ class Tray:
 
             kind, text = self.summary()
             self.kind = kind
-            self.icon = pystray.Icon("raccontami-server", icon=image(kind), title="Raccontami server", menu=self._menu())
+            self.icon = pystray.Icon("raccontami-server", icon=image(kind), title="Lùccica server", menu=self._menu())
 
             def keep_current(icon):
                 icon.visible = True

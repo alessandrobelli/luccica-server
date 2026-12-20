@@ -56,7 +56,7 @@ LOG = "setup-log.txt"  # in the home folder: every line the steps printed
 PHONE_MODELS = ["facebook/wav2vec2-base-960h", "jonatasgrosman/wav2vec2-large-xlsr-53-italian"]
 
 TEMPLATE = """\
-# Settings of the Raccontami server: one per line, NAME=value. Lines starting with # are notes.
+# Settings of the Lùccica server: one per line, NAME=value. Lines starting with # are notes.
 # The installer only adds the models folder chosen when installing; it changes nothing else here.
 # The README lists every setting.
 # The server reads it when it starts: stop the server and start it again after a change.
@@ -183,9 +183,9 @@ def batch_bytes(text: str) -> bytes:
 
 def start_file_text(home: str, repo: str, server_py: str, port: int = PORT) -> str:
     return f"""\
-rem Starts the Raccontami server (port {port}). Made by the installer, which writes it anew at
+rem Starts the Lùccica server (port {port}). Made by the installer, which writes it anew at
 rem every run: settings go in settings.txt beside this file, not here.
-title Raccontami server
+title Lùccica server
 set RACCONTAMI_HOME={home}
 set PYTHONIOENCODING=utf-8
 set PYTHONUNBUFFERED=1
@@ -355,7 +355,7 @@ def step_environment(base, home: str, models: Models, langs=catalogue.DEFAULT, g
 
 
 def raccontami_answers(port: int) -> bool:
-    """Whether a Raccontami server answers on this port of this computer (its /v1/hello needs no token).
+    """Whether a Lùccica server (or a Raccontami server, before the rename) answers on this port of this computer (its /v1/hello needs no token).
     Its certificate is its own, so it is not checked: only "is this ours" is asked, nothing is sent."""
     import json
     import ssl
@@ -368,7 +368,7 @@ def raccontami_answers(port: int) -> bool:
             with urllib.request.urlopen(url, timeout=2, context=unverified if url.startswith("https") else None) as r:
                 if json.loads(r.read(4096).decode("utf-8")).get("app") == "raccontami":
                     return True
-        except Exception:  # noqa: BLE001  not this scheme, or not a Raccontami server
+        except Exception:  # noqa: BLE001  not this scheme, or not a Lùccica server
             continue
     return False
 
@@ -387,7 +387,7 @@ def _read(path: str) -> str | None:
 
 
 def main(argv=None) -> int:
-    a = argparse.ArgumentParser(description="Raccontami server: the installer's steps")
+    a = argparse.ArgumentParser(description="Lùccica server: the installer's steps")
     a.add_argument("--home", required=True)
     a.add_argument("--models", default="")
     a.add_argument("--port", default="", help="the port the installer chose because 8765 was taken (kept in settings.txt)")
@@ -425,7 +425,7 @@ def main(argv=None) -> int:
 def _run(args) -> int:
     if sys.platform == "win32":
         import ctypes
-        ctypes.windll.kernel32.SetConsoleTitleW("Raccontami server setup")
+        ctypes.windll.kernel32.SetConsoleTitleW("Lùccica server setup")
 
     home = full_folder(args.home)
     repo = str(REPO)
@@ -454,7 +454,7 @@ def _run(args) -> int:
         print(f"Graphics:    card {gpus}")
     if port_in_use(port.number):
         if raccontami_answers(port.number):
-            text = (f"The Raccontami server is running (port {port.number}). Stop it first: its icon next to the clock, "
+            text = (f"The Lùccica server is running (port {port.number}). Stop it first: its icon next to the clock, "
                     "Stop the server. Then run the installer again.")
             print("\n" + text)
             if args.window:  # the console is hidden: say it where it can be read

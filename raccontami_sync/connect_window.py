@@ -79,7 +79,7 @@ def _window(rows, server, icon=None, pair=None):
         pass
     c = DARK if _dark() else LIGHT
     root = tk.Tk()
-    root.title("Raccontami server")
+    root.title("Lùccica server")
     root.configure(bg=c["page"], padx=26, pady=22)
     root.resizable(False, False)
     if icon is not None:
