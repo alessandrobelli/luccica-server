@@ -28,7 +28,7 @@
   <Applications>
     <!-- pythonw: no console. The first start sets the server up, then starts it (raccontami_sync/firststart.py). -->
     <Application Id="Server" Executable="python\pythonw.exe" uap10:Parameters="-m raccontami_sync.firststart" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="@DISPLAYNAME@" Description="Syncs audiobooks and narrates stories for the Raccontami app"
+      <uap:VisualElements DisplayName="@DISPLAYNAME@" Description="Syncs audiobooks and narrates stories for the L&#xF9;ccica app"
         BackgroundColor="transparent" Square150x150Logo="Assets\Square150.png" Square44x44Logo="Assets\Square44.png" />
       <Extensions>
         <!-- off until the reader turns it on in Windows' Startup apps -->

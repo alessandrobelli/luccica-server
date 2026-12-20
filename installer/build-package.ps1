@@ -23,8 +23,9 @@ param(
     [string]$Version,                                     # four numbers; default: version.json + ".0"
     [string]$Name = 'Raccontami.Server.Local',            # the identity the store gives replaces these
     [string]$Publisher = 'CN=Raccontami Local Build',
-    [string]$PublisherDisplayName = 'Raccontami',
-    [string]$DisplayName = 'Raccontami server',
+    [string]$PublisherDisplayName = 'Brage Studio',
+    # "Luccica server" with a u-grave, written by its code: Windows PowerShell reads this file as ANSI
+    [string]$DisplayName = "L$([char]0xF9)ccica server",
     [int]$Port = 8765,                                    # the firewall rule: the server's default port
     [string]$Cert,                                        # a .pfx to sign with; none: unsigned
     [string]$CertPasswordFile
@@ -61,11 +62,15 @@ Set-Content (Join-Path $Stage 'python\Lib\site-packages\raccontami-app.pth') '..
 foreach ($dir in 'raccontami_sync', 'install', 'tools', 'voices') { Copy-Tree (Join-Path $Repo $dir) (Join-Path $Stage "app\$dir") }
 Copy-Item (Join-Path $Repo 'requirements*.txt'), (Join-Path $Repo 'version.json'), (Join-Path $Repo 'LICENSE'), (Join-Path $Repo 'README.md') (Join-Path $Stage 'app')
 
-$manifest = (Get-Content (Join-Path $Here 'package\AppxManifest.xml') -Raw).
+# read and written as UTF-8 by name: Windows PowerShell's Get-Content and Set-Content would use the ANSI code page,
+# and the manifest says utf-8 (the display name has an accent)
+$utf8 = New-Object System.Text.UTF8Encoding $false
+$manifest = [IO.File]::ReadAllText((Join-Path $Here 'package\AppxManifest.xml'), $utf8).
     Replace('@NAME@', $Name).Replace('@PUBLISHER@', [Security.SecurityElement]::Escape($Publisher)).Replace('@VERSION@', $Version).
-    Replace('@DISPLAYNAME@', $DisplayName).Replace('@PUBLISHERDISPLAYNAME@', $PublisherDisplayName).Replace('@PORT@', "$Port")
+    Replace('@DISPLAYNAME@', [Security.SecurityElement]::Escape($DisplayName)).
+    Replace('@PUBLISHERDISPLAYNAME@', [Security.SecurityElement]::Escape($PublisherDisplayName)).Replace('@PORT@', "$Port")
 if ($manifest -match '@[A-Z]+@') { throw "Manifest placeholder left: $($Matches[0])" }
-Set-Content (Join-Path $Stage 'AppxManifest.xml') $manifest -NoNewline
+[IO.File]::WriteAllText((Join-Path $Stage 'AppxManifest.xml'), $manifest, $utf8)
 & (Join-Path $Python 'python.exe') -I (Join-Path $Here 'package\make_assets.py') (Join-Path $Stage 'Assets')
 if ($LASTEXITCODE) { throw 'Drawing the logos failed' }
 
