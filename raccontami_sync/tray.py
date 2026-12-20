@@ -53,13 +53,13 @@ def lan_address() -> str | None:
         return None
 
 
-def _show_connect(rows, server: str, log) -> None:
+def _show_connect(rows, server: str, log, pair: str | None = None) -> None:
     """The window with what the app asks for (connect_window.py); a plain box with the same text
     when that window cannot be shown."""
     from . import connect_window
 
     try:
-        connect_window.show(rows, server, icon=image("working"))
+        connect_window.show(rows, server, icon=image("working"), pair=pair)
     except Exception as e:  # noqa: BLE001  no tkinter in this Python, or no desktop
         log(f"  icon: the Connect window could not be shown ({type(e).__name__}: {e}); a plain box instead")
         import ctypes
@@ -99,12 +99,13 @@ def click_opens(has_window: bool) -> tuple[bool, bool]:
 
 class Tray:
     def __init__(self, name: str, port: int, summary, can, hold_all, continue_all, quit_server, log, folder=None,
-                 connect=None, window=None, clean_up=None):
+                 connect=None, window=None, clean_up=None, pair=None):
         self.url = own_url(env={**os.environ, "RACCONTAMI_PORT": str(port)}, argv=[])
         self.name, self.summary, self.can = name, summary, can
         self.hold_all, self.continue_all, self.quit_server, self.log = hold_all, continue_all, quit_server, log
         self.folder = folder  # where the token and the log are
         self.connect = connect  # () -> what the app asks for, as connect_window.facts() gives it
+        self.pair = pair  # the text of the Connect window's QR code (pairing.py), or None
         self.window = window  # () -> None: shows the server's window (desktopwindow.py), when there is one
         self.clean_up = clean_up  # () -> None: asks, then removes the downloads (cleanup.py; Windows app package only)
         self.done = threading.Event()
@@ -149,7 +150,8 @@ class Tray:
             Item("Open the server's page", lambda icon, item: webbrowser.open(self.url), default=show_page),
             # in a thread of its own: the window stays open as long as the reader needs it, and the icon goes on
             Item("Connect the phone (address, token, code)",
-                 lambda icon, item: threading.Thread(target=_show_connect, args=(self.connect(), self.name, self.log),
+                 lambda icon, item: threading.Thread(target=_show_connect,
+                                                     args=(self.connect(), self.name, self.log, self.pair),
                                                      daemon=True).start(),
                  visible=self.connect is not None),
             Item("Put everything on hold", act(self.hold_all), enabled=lambda item: self.can()["hold"]),
@@ -208,7 +210,7 @@ class Tray:
 
 
 def start(name: str, summary, can, hold_all, continue_all, quit_server, log, port: int | None = None,
-          folder=None, connect=None, window=None, clean_up=None) -> Tray | None:
+          folder=None, connect=None, window=None, clean_up=None, pair=None) -> Tray | None:
     """Shows the icon, or None when there is none (unavailable() says why). Never raises: the
     server starts either way.
 
@@ -221,7 +223,7 @@ def start(name: str, summary, can, hold_all, continue_all, quit_server, log, por
     if unavailable():
         return None
     tray = Tray(name, own_port() if port is None else port, summary, can, hold_all, continue_all, quit_server, log,
-                folder=folder, connect=connect, window=window, clean_up=clean_up)
+                folder=folder, connect=connect, window=window, clean_up=clean_up, pair=pair)
     tray.start()
     return tray
 

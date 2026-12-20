@@ -79,6 +79,7 @@ class DesktopWindow:
         self.sections: list = []
         self.block_title = title
         self.block_version = 0          # changes with each block()
+        self.pair = None                # the text of the QR code in the Connect box (pairing.py)
         self.status = None              # () -> ((word, text), page url)
         self.page_url = ""              # the page's address, until status() says it
         self.quit_server = None         # () -> None: Stop the server
@@ -99,9 +100,9 @@ class DesktopWindow:
             self.count += 1
             self.lines.append((self.count, time.strftime("%H:%M:%S"), text, "foreign"))
 
-    def block(self, title: str, sections) -> None:
+    def block(self, title: str, sections, pair: str | None = None) -> None:
         with self.lock:
-            self.block_title, self.sections = title, list(sections)
+            self.block_title, self.sections, self.pair = title, list(sections), pair
             self.block_version += 1
 
     def show(self) -> None:
@@ -216,7 +217,7 @@ class DesktopWindow:
     def _refresh(self) -> None:
         with self.lock:
             want, self.want = self.want, None
-            version, title, sections = self.block_version, self.block_title, self.sections
+            version, title, sections, pair = self.block_version, self.block_title, self.sections, self.pair
         if want == "show":
             self.root.deiconify()
             tk95.to_front(self.root)
@@ -224,7 +225,7 @@ class DesktopWindow:
             self.root.withdraw()
         if version != self.drawn_block:
             self.drawn_block = version
-            self._draw_sections(sections)
+            self._draw_sections(sections, pair)
             if self.drawn_title is None:
                 self._fit_height()
             if title != self.drawn_title:
@@ -284,8 +285,8 @@ class DesktopWindow:
     def page_address(self) -> str:
         return self.page_url
 
-    def _draw_sections(self, sections) -> None:
-        import tkinter as tk
+    def _draw_sections(self, sections, pair: str | None = None) -> None:
+        from . import pairing
 
         look, c, px = self.look, tk95.C, self.look.px
         for child in self.boxes.winfo_children():
@@ -298,6 +299,14 @@ class DesktopWindow:
             box.pack(fill="x", pady=(0, px(8)))
             box.columnconfigure(1, weight=1)
             row = 0
+            # the QR code the app scans, at the top of the box with the address and token: the column scrolls
+            with_token = any(key == "Token" for key, _, _ in items)
+            picture = pairing.picture(box, pair, module=px(5)) if pair and with_token else None
+            if picture is not None:
+                picture.grid(row=row, column=0, columnspan=3, sticky="w", pady=(px(2), px(4)))
+                tk95.label(box, look, pairing.NOTE, fg=c["muted"], wraplength=px(420)).grid(
+                    row=row + 1, column=0, columnspan=3, sticky="w", pady=(0, px(8)))
+                row += 2
             if sub.strip():
                 tk95.label(box, look, sub.strip()).grid(row=row, column=0, columnspan=3, sticky="w")
                 row += 1

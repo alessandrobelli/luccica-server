@@ -2,7 +2,8 @@
 
 It shows what the app asks for when it connects: the address, the token and, with the encrypted
 link, the code to compare. Each value sits in a field of its own that can be selected, and has a
-Copy button: a token is 32 characters, and nobody should have to retype it from a message box.
+Copy button: a token is 32 characters, and nobody should have to retype it from a message box. Beside them, a QR
+code holds all three for the app's "Scan the code" (pairing.py).
 
 It uses tkinter, which comes with Python. Without it (some Linux Pythons leave it out), or without a
 desktop, show() raises and the icon falls back to a plain message box with the same text.
@@ -55,18 +56,19 @@ def _dark() -> bool:
         return False
 
 
-def show(rows: list[tuple[str, str, str]], server: str = "", icon=None) -> None:
+def show(rows: list[tuple[str, str, str]], server: str = "", icon=None, pair: str | None = None) -> None:
     """Opens the window and returns when it is closed. Call it from a thread of its own.
-    [icon]: a Pillow image for the window's corner, the same as the icon next to the clock."""
+    [icon]: a Pillow image for the window's corner, the same as the icon next to the clock.
+    [pair]: the text of the QR code the app scans (pairing.py); None shows the fields only."""
     if not _one.acquire(blocking=False):
         return
     try:
-        _window(rows, server, icon)
+        _window(rows, server, icon, pair)
     finally:
         _one.release()
 
 
-def _window(rows, server, icon=None):
+def _window(rows, server, icon=None, pair=None):
     import tkinter as tk
 
     try:  # sharp text on a screen set above 100 %; refused when already decided, which is fine
@@ -95,11 +97,29 @@ def _window(rows, server, icon=None):
                         + (f" This is {server}." if server else ""),
              font=body, bg=c["page"], fg=c["muted"]).pack(anchor="w", pady=(2, 14))
 
+    # the QR code on the left, the fields on the right: the window stays low enough for a small screen
+    content = tk.Frame(root, bg=c["page"])
+    content.pack(anchor="w", fill="x")
+    column = content
+    if pair:
+        from . import pairing
+
+        scale = max(1.0, root.winfo_fpixels("1i") / 96)
+        left = tk.Frame(content, bg=c["page"])
+        picture = pairing.picture(left, pair, module=round(6 * scale))
+        if picture is not None:
+            left.pack(side="left", anchor="n", padx=(0, 24))
+            picture.pack(anchor="w")
+            tk.Label(left, text=pairing.NOTE, font=small, bg=c["page"], fg=c["muted"], wraplength=picture.winfo_reqwidth(),
+                     justify="left").pack(anchor="w", pady=(8, 0))
+            column = tk.Frame(content, bg=c["page"])
+            column.pack(side="left", anchor="n")
+
     width = max(28, *(len(value) + 2 for _, value, _ in rows))
     first = None
     for name, value, note in rows:
-        tk.Label(root, text=name.upper(), font=("Segoe UI", 8, "bold"), bg=c["page"], fg=c["muted"]).pack(anchor="w")
-        line = tk.Frame(root, bg=c["page"])
+        tk.Label(column, text=name.upper(), font=("Segoe UI", 8, "bold"), bg=c["page"], fg=c["muted"]).pack(anchor="w")
+        line = tk.Frame(column, bg=c["page"])
         line.pack(anchor="w", fill="x", pady=(2, 0))
         # read-only, not disabled: the text can be selected with the mouse or the keyboard and copied
         box = tk.Frame(line, bg=c["surface"], highlightthickness=1, highlightbackground=c["line"])
@@ -130,7 +150,7 @@ def _window(rows, server, icon=None):
 
         button.configure(command=copy)
         button.pack(side="left", padx=(8, 0))
-        tk.Label(root, text=note, font=small, bg=c["page"], fg=c["muted"], wraplength=520, justify="left").pack(
+        tk.Label(column, text=note, font=small, bg=c["page"], fg=c["muted"], wraplength=520, justify="left").pack(
             anchor="w", pady=(4, 14))
         first = first or button
 

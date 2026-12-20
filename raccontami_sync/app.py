@@ -64,7 +64,7 @@ from starlette.concurrency import run_in_threadpool  # noqa: E402
 from starlette.requests import ClientDisconnect  # noqa: E402
 from starlette.responses import JSONResponse, Response  # noqa: E402
 
-from . import aligners, apidoc, awake, banner, books, cleanup, connect_window, desktopwindow, envs, gpu_share, langmanage, languages, narrate, paths, pipeline, retext, serverwindow, settings, single, tray, unfinished  # noqa: E402
+from . import aligners, apidoc, awake, banner, books, cleanup, connect_window, desktopwindow, envs, gpu_share, langmanage, languages, narrate, pairing, paths, pipeline, retext, serverwindow, settings, single, tray, unfinished  # noqa: E402
 from .gate import Gate  # noqa: E402
 from .jobform import read_job_form  # noqa: E402
 from .uploads import UploadError, Uploads  # noqa: E402
@@ -473,8 +473,10 @@ async def _lifespan(_app):
     held = [j for j in jobs.values() if j.state == unfinished.HELD]
     # the token is read by somebody at this computer, as in the window; with RACCONTAMI_TOKEN there is no file
     desk = desktopwindow.current
+    # the QR code of the windows: address, token and certificate in one scan (pairing.py); never logged
+    pair = pairing.payload(for_phone, TOKEN, os.environ.get("RACCONTAMI_TLS_PIN"))
     icon = tray.start(NAME, work_summary, work_can, hold_everything, continue_everything, stop_server, log, folder=DATA,
-                      connect=lambda: connect_window.facts(for_phone, TOKEN, token_file, code, tray.own_port()),
+                      connect=lambda: connect_window.facts(for_phone, TOKEN, token_file, code, tray.own_port()), pair=pair,
                       window=desk.show if desk else None, clean_up=clean_up_downloads if narrate.PACKAGED else None)
 
     def startup(token: str | None) -> list:
@@ -526,7 +528,7 @@ async def _lifespan(_app):
     if desk:  # the real window gets the token (in its fields, never in a log) and what it needs to act
         desk.status = lambda: (work_summary(), tray.own_url())
         desk.quit_server, desk.has_icon = stop_server, icon is not None
-        desk.block(f"Raccontami Server {VERSION}", startup(TOKEN))
+        desk.block(f"Raccontami Server {VERSION}", startup(TOKEN), pair=pair)
         if asked or icon is None:  # without an icon the window is the only way to see and stop the server
             desk.show()
     if icon is not None and HIDDEN and not (desk and asked):

@@ -26,6 +26,44 @@ Errors are `{"detail": "<text>"}`. The app shows:
 few more words for an unreachable server, and keeps waiting. Texts for the phone avoid them
 (`unfinished.for_phone`, tested in `tests/test_unfinished.py`).
 
+## Pairing code
+
+The server's window and its **Connect the phone** window show a QR code (`raccontami_sync/pairing.py`). The app's
+**Scan the code** reads it and fills in the address, the token and the pin in one go; the typed way stays. Nothing
+else changes: no request is added, and an app without the scanner uses the fields as before. The text is one line
+of ASCII:
+
+```
+luccica://pair?v=1&a=<address>&t=<token>&p=<pin>
+```
+
+| Key | Value |
+|---|---|
+| `v` | Version of this format, `1`. An app that meets a higher one asks to be updated. |
+| `a` | The server's address on the home network: `https://` or `http://`, host, optional port; no path. |
+| `t` | The token, 1 to 128 printable ASCII characters. |
+| `p` | The SHA-256 of the certificate (DER), 64 hex digits, lower case: the pin. Present with `https://` only. |
+
+Values are percent-encoded (`%20` for a space, `%26` for `&`); keys come in this order, each once. With
+`RACCONTAMI_TLS=0` the address is `http://` and there is no `p`. The server shows no code when it does not know its
+address on the network or, with the encrypted link, its pin. The prefix is not an `http` address, so a phone's own
+camera app does not open the token in a browser.
+
+The app treats the scanned text as untrusted: anything that is not exactly this format is refused, and the token
+is never logged. A scanned pin is enforced like a pin the reader confirmed, without the 20-digit comparison (it
+came from the server's own screen): when the server presents another certificate, the app says so and saves
+nothing new; it does not ask to trust it instead.
+
+Examples (both sides test these two):
+
+```
+luccica://pair?v=1&a=https://192.168.1.20:8765&t=Zm9vYmFyYmF6cXV4cXV1eHh5enp5MTIz&p=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+luccica://pair?v=1&a=http://192.168.1.20:8765&t=my%20token%26more
+```
+
+The code holds the token: a photo of the window lets anyone on the same network use the server. The windows say so
+under the code.
+
 ## Health
 
 `GET /v1/hello` (no token) → `{"app": "raccontami", "name", "version"}`. The app's "Search local network" uses it.

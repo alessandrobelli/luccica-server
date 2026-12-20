@@ -134,6 +134,10 @@ the phone** from the icon next to the clock.
 
 ![The Connect the phone window: address, token and code, each with a Copy button](docs/img/connect.png)
 
+The window also shows a QR code. With an app that has **Scan the code** at the top of **Settings → Server**,
+tap it and point the phone at the code: the address, token and certificate are filled in and tested in one go.
+The code holds the token, so do not share a photo of the window. To type the values instead:
+
 1. In the app, open **Settings → Server**.
 2. Tap **Search local network**, then your server. Not found? Type the **Address**, like
    `https://192.168.1.20:8765`.

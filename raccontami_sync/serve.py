@@ -78,8 +78,11 @@ def main() -> None:
         try:
             cert, key = tls.ensure_certificate(DATA)
             start.update(ssl_certfile=str(cert), ssl_keyfile=str(key))
-            # app.py prints it in its start-up lines, to compare with the code the app shows
-            os.environ["RACCONTAMI_TLS_CODE"] = tls.digit_code(tls.fingerprint(cert))
+            # app.py prints it in its start-up lines, to compare with the code the app shows;
+            # the whole fingerprint goes into the pairing code that the windows show (pairing.py)
+            fp = tls.fingerprint(cert)
+            os.environ["RACCONTAMI_TLS_CODE"] = tls.digit_code(fp)
+            os.environ["RACCONTAMI_TLS_PIN"] = fp
         except ImportError:
             # an install from before the encrypted link, updated without its new package
             print('          NOT ENCRYPTED: the "cryptography" package is missing. Run the installer again '

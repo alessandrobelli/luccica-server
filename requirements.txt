@@ -13,6 +13,8 @@ wordfreq
 # the icon next to the clock (raccontami_sync/tray.py): Windows only, and the server runs without them
 pystray; sys_platform == "win32"
 Pillow; sys_platform == "win32"
+# the QR code in the server's windows that the app scans to pair (raccontami_sync/pairing.py); pure Python, BSD
+segno
 # tools/export_phone_model.py (models for syncing on the phone)
 onnx
 onnxscript
