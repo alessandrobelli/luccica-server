@@ -20,6 +20,7 @@ import numpy as np
 import torch
 import torchaudio.functional as AF
 
+from . import formats
 from .aligners import align_models, letter_ids, load
 from .gpu_share import Pacer
 from .matcher import match
@@ -249,7 +250,7 @@ class Result:
 
     def to_json(self) -> dict:
         return {
-            "format": "raccontami-sync",
+            "format": formats.SYNC,
             "version": 3,
             "language": self.language,
             "duration": round(self.duration, 3),

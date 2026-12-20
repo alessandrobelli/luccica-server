@@ -11,6 +11,8 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from . import formats
+
 DESCRIPTION = """The server of [Raccontami](https://github.com/alessandrobelli/raccontami-server): it times an
 audiobook to its text word by word, narrates a text with a voice, and keeps where a reader stopped.
 
@@ -146,7 +148,8 @@ class Correction(_Doc):
 
 
 class SyncFile(_Doc):
-    format: Literal["raccontami-sync"]
+    format: Literal[formats.SYNC_READ] = Field(  # type: ignore[valid-type]  the tuple gives Literal its values
+        description=f"`{formats.SYNC}`. Sync files made before 0.7.0 say `raccontami-sync`: read both.")
     version: int = Field(description="3 at present.")
     language: str
     duration: float = Field(description="The audio's length in seconds.")

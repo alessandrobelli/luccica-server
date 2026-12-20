@@ -1,6 +1,7 @@
 # Server API
 
-The contract between the server and the Raccontami app, with what older app versions expect. Writing your own
+The contract between the Lùccica server and the Lùccica app (both called Raccontami before), with what older
+app versions expect. Writing your own
 app? Use the [documentation site](https://alessandrobelli.github.io/raccontami-server/); its reference is made
 from `docs/openapi.json` (`tools/export_openapi.py`).
 
@@ -67,6 +68,7 @@ under the code.
 ## Health
 
 `GET /v1/hello` (no token) → `{"app": "raccontami", "name", "version"}`. The app's "Search local network" uses it.
+`app` keeps the old name for good: every app version searches for it.
 
 `GET /v1/health` → `{"ok", "version", "name", "gpu", "queue", "languages": ["en","it"], "narration": {"it": "<voice label>", ...}, "voices": {"it": [{"id", "label", "gender"}], ...}, "library": {"version": 1, "stories", "bytes", "freeBytes", "maxFileBytes"}, "freeBytes", "gpuShare", "latestUrl", "updatesBySelf", "reportUrl"}`.
 The app's "Test and save" shows `name`, `gpu` and `queue`.
@@ -149,7 +151,7 @@ grow (the beginning of the book up to `partial.toToken`); their timings match th
 ## Sync file
 
 ```json
-{"format": "raccontami-sync", "version": 3, "language": "it", "duration": 812.4,
+{"format": "luccica-sync", "version": 3, "language": "it", "duration": 812.4,
  "engine": {"anchors": "whisper-<model, turbo by default>", "align": "<model>"}  /* narrations: {"tts": "<voice>", "align": "<model>"} */,
  "units": [[firstToken, lastToken, startSeconds, endSeconds], ...],
  "audioGaps": [{"t0", "t1", "excerpt"}], "textGaps": [{"from", "to"}],
@@ -157,6 +159,12 @@ grow (the beginning of the book up to `partial.toToken`); their timings match th
  "partial": {"release": 2, "toToken": 5321}  /* only in a part */,
  "stats": {...}}
 ```
+
+**The format tag** (`raccontami_sync/formats.py`): servers from 0.7.0 write `luccica-sync`; earlier ones wrote
+`raccontami-sync`. A sync file already on the server's drive keeps its old tag and is served as it is, never
+rewritten, so a reader must take both. Apps up to 0.4.1 know only `raccontami-sync` and refuse a new sync file:
+the app that reads both has to reach phones before a server writes the new tag. The app does not send its version
+(see Transport), so the server cannot pick the tag per app.
 
 ## Reading positions
 

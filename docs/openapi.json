@@ -2852,7 +2852,11 @@
       "SyncFile": {
         "properties": {
           "format": {
-            "const": "raccontami-sync",
+            "description": "`luccica-sync`. Sync files made before 0.7.0 say `raccontami-sync`: read both.",
+            "enum": [
+              "luccica-sync",
+              "raccontami-sync"
+            ],
             "type": "string"
           },
           "version": {
