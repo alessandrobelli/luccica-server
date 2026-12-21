@@ -1,4 +1,4 @@
-# Raccontami server for rented GPU machines (RunPod, Vast.ai, Lambda, ...).
+# Lùccica server for rented GPU machines (RunPod, Vast.ai, Lambda, ...).
 #   docker build -f docker/Dockerfile -t raccontami-server .
 #   docker run --gpus all -p 8765:8765 -v raccontami-data:/data raccontami-server
 # Everything that must survive a restart (jobs, token, models, compiled voice cache)
