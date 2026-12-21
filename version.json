@@ -1,5 +1,5 @@
 {
-  "version": "0.6.0",
-  "date": "2026-12-18",
-  "notes": "Your books on all your phones: the server keeps your shelf, so a new phone gets every story and your place in it, then the audio on Wi-Fi (app 0.4.0 or later). The server's page lists the books on this computer with the space each one takes, and can delete them. Sending a book goes on from where it stopped, a full drive gets a clear answer, and long books' word lists over 1 MB are accepted."
+  "version": "0.7.0",
+  "date": "2026-12-21",
+  "notes": "The server has a new name: Lùccica server, by Brage Studio. Its windows show a code that the app scans to connect (app 0.5.0 or later); typing the three values still works. The installer file is now Luccica-Server-Setup.exe, and links to the old name keep working. Installing it over an older version keeps the folder, your stories and your settings. Sync files are written with a new tag, and the old ones are still read."
 }
