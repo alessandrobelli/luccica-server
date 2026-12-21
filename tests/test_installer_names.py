@@ -53,6 +53,31 @@ class NamesTest(unittest.TestCase):
         self.assertIn(f"/releases/download/installer/{NEW}", readme)
 
 
+class NoWindowShortcutTest(unittest.TestCase):
+    """The shortcut in the server's folder that starts it without a window: one name from the installer and from
+    install-windows.ps1, which stays ASCII (Windows PowerShell reads it as ANSI) and so spells the accent as a code."""
+
+    SCRIPT = (REPO / "install" / "install-windows.ps1").read_bytes()
+    ISS = (REPO / "installer" / "raccontami.iss").read_text(encoding="utf-8")
+
+    def name_in_the_script(self) -> str:
+        spelled = re.search(r'^\$hiddenName = "(.+)"', self.SCRIPT.decode("ascii"), re.M).group(1)
+        return re.sub(r"\$\(\[char\]0x([0-9A-F]+)\)", lambda m: chr(int(m.group(1), 16)), spelled)
+
+    def test_the_script_is_ascii(self):
+        self.assertEqual([], [b for b in self.SCRIPT if b > 127])
+
+    def test_the_script_and_the_installer_give_the_same_name(self):
+        self.assertIn('Name: "{app}\\' + self.name_in_the_script().removesuffix(".lnk") + '";', self.ISS)
+
+    def test_the_new_name(self):
+        self.assertEqual("Lùccica server (no window).lnk", self.name_in_the_script())
+
+    def test_the_script_removes_the_old_name_the_installer_removes(self):
+        old = re.search(r'^\$hiddenOldName = "([^"]+)"', self.SCRIPT.decode("ascii"), re.M).group(1)
+        self.assertIn('Type: files; Name: "{app}\\' + old + '"', self.ISS)
+
+
 @unittest.skipIf(importlib.util.find_spec("yaml") is None, "reading the workflow needs PyYAML")
 class WorkflowTest(unittest.TestCase):
     def test_the_workflow_is_valid_yaml_with_its_steps(self):

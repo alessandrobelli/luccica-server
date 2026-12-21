@@ -282,7 +282,11 @@ pause > nul
 Write-Host $start
 
 # the same server without a window: it lives next to the clock (see raccontami_sync/background.py)
-$hidden = "$H\Raccontami server (no window).lnk"
+# the u with a grave accent as a character code: this script stays ASCII (Windows PowerShell reads it as ANSI)
+$hiddenName = "L$([char]0xF9)ccica server (no window).lnk"
+$hiddenOldName = "Raccontami server (no window).lnk"  # its name before the rename: removed, as the installer does
+$hidden = "$H\$hiddenName"
+Remove-Item -LiteralPath "$H\$hiddenOldName" -Force -ErrorAction SilentlyContinue
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut($hidden)
 $link.TargetPath = (Join-Path (Split-Path $serverPy) "pythonw.exe")
 $link.Arguments = "-m raccontami_sync.background --home `"$H`""
@@ -316,7 +320,14 @@ if ($ruleThere) {
 }
 
 $startup = [Environment]::GetFolderPath("Startup")
-$atLogin = Test-Path (Join-Path $startup (Split-Path -Leaf $hidden))
+$atLogin = Test-Path -LiteralPath (Join-Path $startup $hiddenName)
+$oldAtLogin = Join-Path $startup $hiddenOldName
+if (Test-Path -LiteralPath $oldAtLogin) {
+    # started at login under the old name: the new shortcut takes its place, so the server is not started twice
+    Remove-Item -LiteralPath $oldAtLogin -Force
+    Copy-Item -LiteralPath $hidden $startup
+    $atLogin = $true
+}
 if (-not $atLogin -and (Ask "Start the server by itself when you log in to Windows (without a window, next to the clock)?")) {
     Copy-Item $hidden $startup
     $atLogin = $true
