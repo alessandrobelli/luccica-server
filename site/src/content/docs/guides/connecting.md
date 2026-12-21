@@ -27,8 +27,8 @@ This one question may go over a certificate you have not checked yet. Check it b
 
 ## The certificate
 
-No public authority vouches for the certificate, and its name is `raccontami.local`, not the address. Your
-app **pins** it instead:
+No public authority vouches for the certificate, and its name is `raccontami.local`, not the address (the
+name is from before the rename, and it stays). Your app **pins** it instead:
 
 1. Connect once without checking, and take the certificate the server presents.
 2. Its **pin** is the SHA-256 of the whole certificate in DER form, in lower-case hex.
@@ -53,6 +53,26 @@ Send it with every request except `/v1/hello`. It is a password: anyone with it 
 
 To check the address and the token, call `GET /v1/health`. It answers with the server's name, its graphics
 card, its languages and its voices.
+
+## The pairing code
+
+From version 0.7.0, the server's window and its **Connect the phone** window show a QR code. It carries the
+address, the token and, with HTTPS, the certificate's pin, in one line of text:
+
+```
+luccica://pair?v=1&a=https://192.168.1.20:8765&t=<token>&p=<pin>
+```
+
+In the Lùccica app (0.5.0 or later) the reader opens **Settings → Server** and taps **Scan the code**. Your app
+can read the same code:
+
+- Take only a text of exactly this form, and never log it: it holds the token.
+- A pin from the code is checked like a pin the reader confirmed. There is no 20-digit code to compare, because
+  the pin came from the server's own screen.
+- A server started with `RACCONTAMI_TLS=0` gives an `http://` address and no `p`.
+
+An older server shows no code, so keep the three fields: typing the values still works. The exact format is in
+[`docs/api.md`, "Pairing code"](https://github.com/alessandrobelli/raccontami-server/blob/main/docs/api.md#pairing-code).
 
 ## Errors
 

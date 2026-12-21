@@ -31,8 +31,8 @@ few more words for an unreachable server, and keeps waiting. Texts for the phone
 
 The server's window and its **Connect the phone** window show a QR code (`raccontami_sync/pairing.py`). The app's
 **Scan the code** reads it and fills in the address, the token and the pin in one go; the typed way stays. Nothing
-else changes: no request is added, and an app without the scanner uses the fields as before. The text is one line
-of ASCII:
+else changes: no request is added, and an app without the scanner uses the fields as before. It needs server 0.7.0
+or later, which shows the code, and app 0.5.0 or later, which reads it. The text is one line of ASCII:
 
 ```
 luccica://pair?v=1&a=<address>&t=<token>&p=<pin>
@@ -162,9 +162,31 @@ grow (the beginning of the book up to `partial.toToken`); their timings match th
 
 **The format tag** (`raccontami_sync/formats.py`): servers from 0.7.0 write `luccica-sync`; earlier ones wrote
 `raccontami-sync`. A sync file already on the server's drive keeps its old tag and is served as it is, never
-rewritten, so a reader must take both. Apps up to 0.4.1 know only `raccontami-sync` and refuse a new sync file:
-the app that reads both has to reach phones before a server writes the new tag. The app does not send its version
-(see Transport), so the server cannot pick the tag per app.
+rewritten, so a reader must take both. App 0.5.0 or later reads both. Apps up to 0.4.1 never look at the tag of a
+sync file from the server, so they read a new one as before. A client that refuses a tag it does not know has to
+take both. The app does not send its version (see Transport), so the server cannot pick the tag per app.
+
+## Names after the rename
+
+The server and the app were called Raccontami before. What changed in a file or an answer, and from when:
+
+| What | Written | Read |
+|---|---|---|
+| Sync file, `format` | `luccica-sync`, from server 0.7.0 (`raccontami-sync` before) | Both. A sync file made before keeps its old tag. App 0.5.0 or later reads both; apps up to 0.4.1 do not look at the tag |
+| Theme file, `format` (`docs/themes.md`) | `luccica-theme`, from app 0.5.0 (`raccontami-theme` before) | App 0.5.0 or later imports both. Apps up to 0.4.1 import only `raccontami-theme` and refuse the new tag |
+| Pairing code | `luccica://pair?…`, from server 0.7.0 | App 0.5.0 or later. There was no code before |
+
+These keep the old name on purpose, so that older apps, installed servers and old links go on working:
+
+- `"app": "raccontami"` in the answer of `GET /v1/hello`: it is how an app finds a server.
+- The settings, all `RACCONTAMI_…`.
+- The name in the certificate, `raccontami.local`. A client pins the certificate and does not check the name.
+- The default folder, `raccontami` in the user's own folder (`%USERPROFILE%\raccontami` on Windows), also on a
+  new install.
+- The Windows firewall rule, "Raccontami 8765" (with the port in use).
+- The Linux service, `raccontami`.
+- The addresses on GitHub (`raccontami-server`) and the Python package, `raccontami_sync`.
+- The installer's old file name, `Raccontami-Server-Setup.exe`, a copy of `Luccica-Server-Setup.exe`.
 
 ## Reading positions
 

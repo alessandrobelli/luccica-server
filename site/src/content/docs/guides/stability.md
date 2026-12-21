@@ -14,6 +14,10 @@ What can be added, and what to do:
 - **Optional fields in requests:** leaving them out keeps the old behaviour.
 - **Values**, such as a job `state`: treat a new one as the nearest you know (a new state as waiting).
 
+**The one exception:** the `format` of a [sync file](/raccontami-server/guides/sync-file/). Servers from 0.7.0
+write `luccica-sync`; before, it was `raccontami-sync`, and sync files made then keep that tag. Accept both in
+your app. One that takes only the old tag refuses every new sync file.
+
 There is no version handshake. To use a newer feature, check for the field that brings it, such as `voices`
 in `/v1/health`, not for `version`.
 

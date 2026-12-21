@@ -22,7 +22,7 @@ The result of a sync or a narration (`GET /v1/jobs/{id}/result`): when each toke
 
 | Field | Meaning |
 |---|---|
-| `format`, `version` | `luccica-sync`, 3 at present. Sync files made by servers before 0.7.0 say `raccontami-sync` and are still served with it: read both. Refuse a format you do not know. |
+| `format`, `version` | `luccica-sync`, 3 at present. Sync files made by servers before 0.7.0 say `raccontami-sync` and are still served with it: read both. Refuse any other format. The Lùccica app reads both from 0.5.0; before that it did not look at this field. |
 | `duration` | The audio's length, in seconds. |
 | `engine` | The models that made it (a narration names its voice under `tts`). |
 | `units` | `[firstToken, lastToken, startSeconds, endSeconds]`, both tokens included. |

@@ -132,11 +132,12 @@ This is the app's button **2 · Connect this phone**. Keep the server running an
 Wi-Fi. The server's window shows the three things the app asks for; without a window, open **Connect
 the phone** from the icon next to the clock.
 
-![The Connect the phone window: address, token and code, each with a Copy button](docs/img/connect.png)
+![The Connect the phone window: address, token and code, each with a Copy button, and a QR code to scan](docs/img/connect.png)
 
-The window also shows a QR code. With an app that has **Scan the code** at the top of **Settings → Server**,
-tap it and point the phone at the code: the address, token and certificate are filled in and tested in one go.
-The code holds the token, so do not share a photo of the window. To type the values instead:
+The window also shows a QR code (server 0.7.0 or later). In the app (0.5.0 or later), tap **Scan the code** at
+the top of **Settings → Server** and point the phone at the code: the address, token and certificate are filled
+in and tested in one go. The code holds the token, so do not share a photo of the window. To type the values
+instead:
 
 1. In the app, open **Settings → Server**.
 2. Tap **Search local network**, then your server. Not found? Type the **Address**, like
@@ -218,9 +219,11 @@ copies: its audio is one file for both.
 - **From a clone, or on Linux:** `git pull`, then run the install script again.
 
 Settings, token, certificate, jobs and narrators are kept. An install from before the rename ("Raccontami
-server") becomes **Lùccica server** in the Start menu and in Windows' installed apps; its folder, its
-firewall rule ("Raccontami 8765") keep the old name. The release still has the installer under its old
-name too, `Raccontami-Server-Setup.exe`: the same file.
+server") becomes **Lùccica server** in the Start menu and in Windows' installed apps; its folder and its
+firewall rule ("Raccontami 8765") keep the old name. A new install uses them too: the default folder is still
+`%USERPROFILE%\raccontami`. The release still has the installer under its old name too,
+`Raccontami-Server-Setup.exe`: the same file. Everything that keeps the old name is listed in
+[docs/api.md](docs/api.md#names-after-the-rename).
 
 ### Removing it
 

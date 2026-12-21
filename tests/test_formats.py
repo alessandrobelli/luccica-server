@@ -1,7 +1,7 @@
 """The sync file's format tag: written as luccica-sync, read under its old name raccontami-sync too.
 
-Apps up to 0.4.1 know only the old tag; a sync file already on the server's drive keeps it and is
-served as it is."""
+Apps up to 0.4.1 do not look at the tag; a sync file already on the server's drive keeps the old one
+and is served as it is."""
 
 import importlib.util
 import json

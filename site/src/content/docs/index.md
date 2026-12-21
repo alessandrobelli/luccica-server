@@ -23,6 +23,10 @@ next to the clock) shows three things the reader gives your app:
    [pins](/raccontami-server/guides/connecting/#the-certificate).
 3. **The token**, sent with every request: `Authorization: Bearer <token>`.
 
+From server 0.7.0 the same windows also show a QR code that holds all three: the
+[pairing code](/raccontami-server/guides/connecting/#the-pairing-code). Your app can scan it, so the reader types
+nothing. Typing the three values still works.
+
 ## Start
 
 1. [Get a server](https://github.com/alessandrobelli/raccontami-server#install): it needs an NVIDIA
