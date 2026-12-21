@@ -4,8 +4,8 @@ description: How a text is sent to the server, and how the sync file refers to i
 ---
 
 Your app splits a book into **tokens**, the words in reading order, and sends the list. The server refers to
-a word by its **index** in that list, in the [sync file](/raccontami-server/guides/sync-file/), a narration's
-parts and [reading positions](/raccontami-server/guides/positions/).
+a word by its **index** in that list, in the [sync file](/luccica-server/guides/sync-file/), a narration's
+parts and [reading positions](/luccica-server/guides/positions/).
 
 ## What the server needs
 
@@ -20,7 +20,7 @@ Keep the split once you have sent it: a sync file is only valid for the tokens i
 ## Splitting the way the Lùccica app does
 
 Any split works. Split like the app when the same text should give the same token numbers, and so the same
-jobs, in both. `split_book` in [A first narration](/raccontami-server/guides/first-narration/) does it:
+jobs, in both. `split_book` in [A first narration](/luccica-server/guides/first-narration/) does it:
 
 1. `\r\n` and a lone `\r` become `\n`; a byte order mark at the start is dropped.
 2. Paragraphs are separated by a blank line: a line end, any whitespace, and another line end.

@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from . import formats
 
-DESCRIPTION = """The [Lùccica server](https://github.com/alessandrobelli/raccontami-server), the companion of the Lùccica app: it times an
+DESCRIPTION = """The [Lùccica server](https://github.com/alessandrobelli/luccica-server), the companion of the Lùccica app: it times an
 audiobook to its text word by word, narrates a text with a voice, and keeps where a reader stopped.
 
 Every request except `GET /v1/hello` needs `Authorization: Bearer <token>`. The server speaks HTTPS

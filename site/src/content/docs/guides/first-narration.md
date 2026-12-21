@@ -142,6 +142,6 @@ The same text gives the same job, so a second run only downloads it.
 
 ## Next steps
 
-- [Listen before the end](/raccontami-server/guides/jobs/#listening-before-the-end) of a long narration.
-- [Sync an audiobook](/raccontami-server/guides/jobs/#sending) instead.
+- [Listen before the end](/luccica-server/guides/jobs/#listening-before-the-end) of a long narration.
+- [Sync an audiobook](/luccica-server/guides/jobs/#sending) instead.
 - In a real app, ask for the code once and save the pin with the address and the token.

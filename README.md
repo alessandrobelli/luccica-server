@@ -11,7 +11,7 @@ server does it faster, and is the only way to have a text read aloud:
 | **Sync** | lines up an audiobook you already have with its text, word by word | a few minutes per book |
 | **Narrate** | reads a text aloud with a natural voice, then syncs it | ~1 h of work per 3 h of audio |
 
-**Building an app?** See the [API guides and reference](https://alessandrobelli.github.io/raccontami-server/).
+**Building an app?** See the [API guides and reference](https://alessandrobelli.github.io/luccica-server/).
 
 **Contents:** [Install](#install) · [Connect this phone](#connect-this-phone) · [Day to day](#day-to-day) ·
 [Your network](#your-network) · [Privacy](#privacy) · [Voices](#voices) · [Languages](#languages) ·
@@ -20,7 +20,7 @@ server does it faster, and is the only way to have a text read aloud:
 ## Install
 
 **Came here from the app's button "1 · Get the server for your PC"?** These steps are for the PC,
-not the phone. Open this page there: **github.com/alessandrobelli/raccontami-server**
+not the phone. Open this page there: **github.com/alessandrobelli/luccica-server**
 
 ### What you need
 
@@ -39,7 +39,7 @@ on real hardware yet; reports welcome.
 
 ### Windows
 
-1. **Download [Luccica-Server-Setup.exe](https://github.com/alessandrobelli/raccontami-server/releases/download/installer/Luccica-Server-Setup.exe)**
+1. **Download [Luccica-Server-Setup.exe](https://github.com/alessandrobelli/luccica-server/releases/download/installer/Luccica-Server-Setup.exe)**
    and open it. If *Windows protected your PC* appears, click **More info**, then **Run anyway**: the
    installer is [not signed](#code-signing-policy).
 2. **Follow its pages.** The usual answers are already filled in.
@@ -62,8 +62,8 @@ To start it later: Start menu, **Lùccica server**.
 **From a clone**, with git, Python 3.12 and ffmpeg installed (`-ModelsDir` is optional):
 
 ```powershell
-git clone https://github.com/alessandrobelli/raccontami-server
-cd raccontami-server
+git clone https://github.com/alessandrobelli/luccica-server
+cd luccica-server
 powershell -ExecutionPolicy Bypass -File install\install-windows.ps1 -RaccontamiHome D:\raccontami -ModelsDir E:\raccontami-models
 ```
 
@@ -72,7 +72,7 @@ powershell -ExecutionPolicy Bypass -File install\install-windows.ps1 -Raccontami
 ### Linux
 
 ```bash
-git clone https://github.com/alessandrobelli/raccontami-server && cd raccontami-server
+git clone https://github.com/alessandrobelli/luccica-server && cd luccica-server
 RACCONTAMI_HOME=/srv/raccontami ./install/install-linux.sh --service
 ```
 
@@ -440,7 +440,7 @@ anyway**).
 The installer is built from this repository's source by GitHub Actions
 ([.github/workflows/installer.yml](.github/workflows/installer.yml)), not on a personal computer. To
 check that your download is that build, compare its SHA-256 with `SHA256.txt` on the
-[release page](https://github.com/alessandrobelli/raccontami-server/releases/tag/installer). In
+[release page](https://github.com/alessandrobelli/luccica-server/releases/tag/installer). In
 PowerShell, in your downloads folder:
 
 ```powershell

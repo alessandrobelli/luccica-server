@@ -55,8 +55,8 @@ popular models.
 On a computer with Python (no graphics card needed; a large model takes a few minutes and a few GB of memory):
 
 ```sh
-git clone https://github.com/alessandrobelli/raccontami-server
-cd raccontami-server
+git clone https://github.com/alessandrobelli/luccica-server
+cd luccica-server
 python -m venv env && . env/bin/activate      # on Windows: env\Scripts\activate
 pip install torch transformers onnx onnxruntime
 python tools/export_phone_model.py jonatasgrosman/wav2vec2-large-xlsr-53-french out

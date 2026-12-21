@@ -1,4 +1,4 @@
-// The documentation site: https://alessandrobelli.github.io/raccontami-server/
+// The documentation site: https://alessandrobelli.github.io/luccica-server/
 // The guides are in src/content/docs; the API reference is made from ../docs/openapi.json
 // (tools/export_openapi.py writes it from the server's code).
 import starlight from '@astrojs/starlight'
@@ -7,13 +7,13 @@ import starlightOpenAPI, { openAPISidebarGroups } from 'starlight-openapi'
 
 export default defineConfig({
   site: 'https://alessandrobelli.github.io',
-  base: '/raccontami-server',
+  base: '/luccica-server',
   integrations: [
     starlight({
       title: 'Lùccica server',
       description: 'Build an app for the Lùccica server: sync audiobooks to their text, narrate texts, share reading positions.',
-      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/alessandrobelli/raccontami-server' }],
-      editLink: { baseUrl: 'https://github.com/alessandrobelli/raccontami-server/edit/main/site/' },
+      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/alessandrobelli/luccica-server' }],
+      editLink: { baseUrl: 'https://github.com/alessandrobelli/luccica-server/edit/main/site/' },
       plugins: [
         starlightOpenAPI([
           {

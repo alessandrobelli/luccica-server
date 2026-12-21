@@ -9,9 +9,9 @@ from pathlib import Path
 
 FILE = Path(__file__).resolve().parent.parent / "version.json"
 # where the page looks for the latest one; nothing is asked there unless the button is pressed
-LATEST = "https://raw.githubusercontent.com/alessandrobelli/raccontami-server/main/version.json"
+LATEST = "https://raw.githubusercontent.com/alessandrobelli/luccica-server/main/version.json"
 # where a reader reports a problem: a narration that is wrong or inappropriate, or anything that does not work
-REPORT = "https://github.com/alessandrobelli/raccontami-server/issues/new"
+REPORT = "https://github.com/alessandrobelli/luccica-server/issues/new"
 
 
 def read(file: Path = FILE) -> str:

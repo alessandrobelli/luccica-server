@@ -2,7 +2,7 @@
 
 The contract between the Lùccica server and the Lùccica app (both called Raccontami before), with what older
 app versions expect. Writing your own
-app? Use the [documentation site](https://alessandrobelli.github.io/raccontami-server/); its reference is made
+app? Use the [documentation site](https://alessandrobelli.github.io/luccica-server/); its reference is made
 from `docs/openapi.json` (`tools/export_openapi.py`).
 
 Every request except `/v1/hello` needs `Authorization: Bearer <token>`. JSON in and out unless noted.
@@ -185,7 +185,8 @@ These keep the old name on purpose, so that older apps, installed servers and ol
   new install.
 - The Windows firewall rule, "Raccontami 8765" (with the port in use).
 - The Linux service, `raccontami`.
-- The addresses on GitHub (`raccontami-server`) and the Python package, `raccontami_sync`.
+- The Python package, `raccontami_sync`, and the folder the code is installed in, `raccontami-server`. The
+  repository on GitHub is now `luccica-server`; addresses with the old name still lead there.
 - The installer's old file name, `Raccontami-Server-Setup.exe`, a copy of `Luccica-Server-Setup.exe`.
 
 ## Reading positions

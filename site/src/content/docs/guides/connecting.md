@@ -3,7 +3,7 @@ title: Connecting
 description: The server's address, its certificate and token, and the errors it answers with.
 ---
 
-[A first narration](/raccontami-server/guides/first-narration/) has a Python client that does all of this.
+[A first narration](/luccica-server/guides/first-narration/) has a Python client that does all of this.
 
 ## The address
 
@@ -72,7 +72,7 @@ can read the same code:
 - A server started with `RACCONTAMI_TLS=0` gives an `http://` address and no `p`.
 
 An older server shows no code, so keep the three fields: typing the values still works. The exact format is in
-[`docs/api.md`, "Pairing code"](https://github.com/alessandrobelli/raccontami-server/blob/main/docs/api.md#pairing-code).
+[`docs/api.md`, "Pairing code"](https://github.com/alessandrobelli/luccica-server/blob/main/docs/api.md#pairing-code).
 
 ## Errors
 

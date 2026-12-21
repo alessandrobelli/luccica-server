@@ -793,7 +793,7 @@ async function checkVersion() {
     if (isNewer(latest.version, lastHealth.version)) {
       out.textContent = t("newer", latest.version, lastHealth.version) + (latest.notes ? " " + t("whatsNew", latest.notes) : "") + " ";
       const a = el("a", t("howUpdate"));
-      a.href = "https://github.com/alessandrobelli/raccontami-server#updating";
+      a.href = "https://github.com/alessandrobelli/luccica-server#updating";
       a.target = "_blank";
       a.rel = "noopener noreferrer";
       out.append(a);

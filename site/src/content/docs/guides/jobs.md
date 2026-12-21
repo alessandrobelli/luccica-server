@@ -14,7 +14,7 @@ for minutes or hours, and your app asks how it is going.
 | Narrate a text | `POST /v1/narrations` with JSON: `{"lang": "en", "tokens": [...], "paragraphs": [...]}` |
 
 `GET /v1/health` lists the languages: `languages` for a sync, `narration` for a narration. See
-[Words and tokens](/raccontami-server/guides/words/) for `tokens` and `paragraphs`.
+[Words and tokens](/luccica-server/guides/words/) for `tokens` and `paragraphs`.
 
 Both answer with the job:
 
@@ -23,7 +23,7 @@ Both answer with the job:
  "etaSeconds": null, "error": null, "partial": null}
 ```
 
-Sending the same thing again answers with the [same job](/raccontami-server/guides/words/#a-jobs-id-comes-from-what-you-send),
+Sending the same thing again answers with the [same job](/luccica-server/guides/words/#a-jobs-id-comes-from-what-you-send),
 or starts it again if it failed.
 
 ## Following
@@ -47,7 +47,7 @@ Ask `GET /v1/jobs/{id}` every 5 seconds or so.
 
 Once `done` (before that, `409`):
 
-- `GET /v1/jobs/{id}/result`: the [sync file](/raccontami-server/guides/sync-file/).
+- `GET /v1/jobs/{id}/result`: the [sync file](/luccica-server/guides/sync-file/).
 - `GET /v1/jobs/{id}/audio`: a narration's audio (AAC in an `.m4a`, `audio/mp4`).
 
 ## Listening before the end
