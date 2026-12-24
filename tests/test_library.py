@@ -326,6 +326,125 @@ class ManifestTest(LibraryCase):
         self.assertEqual(["text"], self.refused(self.library.put, STORY, wrong).extra["missing"])
 
 
+CODE = '{"version": 1, "blocks": [{"from": 3, "text": "if (è) {\\n}"}]}'.encode()
+
+
+class CodeTest(LibraryCase):
+    """The blocks of code of a book: a file a story may have, and the only one the server looks into."""
+
+    def with_code(self, code: bytes = CODE, at: int = 1000, **more) -> dict:
+        return manifest(at, files={**manifest()["files"], "code": entry(code)}, **more)
+
+    def add_code(self, code: bytes = CODE, at: int = 1000) -> dict:
+        self.give(TEXT, SYNC, AUDIO, code)
+        return self.library.put(STORY, self.with_code(code, at))
+
+    def test_a_story_with_code_is_kept(self):
+        self.assertEqual("yours", self.add_code()["kept"])
+
+    def test_a_story_of_text_only_may_have_code(self):
+        self.give(TEXT, CODE)
+        story = manifest(kind="text", files={"text": entry(TEXT), "code": entry(CODE)})
+        self.assertEqual("yours", self.library.put(STORY, story)["kept"])
+
+    def test_the_code_comes_back_byte_for_byte(self):
+        self.add_code()
+        self.assertEqual(CODE, self.library.file(STORY, sha(CODE)).read_bytes())
+
+    def test_the_list_says_which_code_a_story_has(self):
+        self.add_code()
+        self.assertEqual(entry(CODE), self.library.stories()[0]["files"]["code"])
+
+    def test_a_story_without_code_does_not_name_it(self):
+        self.add()
+        self.assertNotIn("code", self.library.stories()[0]["files"])
+
+    def test_the_code_counts_in_the_size(self):
+        self.add_code()
+        self.assertEqual(sum(map(len, (TEXT, SYNC, AUDIO, CODE))), self.library.summary()["bytes"])
+
+    def test_a_story_with_code_is_still_there_after_a_restart(self):
+        self.add_code()
+        self.assertEqual(entry(CODE), self.open().get(STORY)["files"]["code"])
+
+    def test_code_that_was_not_sent_is_missing(self):
+        self.give(TEXT, SYNC, AUDIO)
+        self.assertEqual(["code"], self.refused(self.library.put, STORY, self.with_code()).extra["missing"])
+
+    def test_code_that_does_not_fit_is_400(self):
+        bad = {
+            "not JSON": b"if (x) {",
+            "empty": b"",
+            "a list": b"[]",
+            "a text": b'"code"',
+            "null": b"null",
+            "not UTF-8": b'{"a": "\xff"}',
+            "UTF-16": '{"a": 1}'.encode("utf-16"),
+            "a number JSON does not have": b'{"a": NaN}',
+            "nested too deep to read": b'{"a": ' + b"[" * 200_000 + b"]" * 200_000 + b"}",
+        }
+        self.give(TEXT, SYNC, AUDIO, *bad.values())
+        for why, code in bad.items():
+            with self.subTest(why):
+                self.assertEqual(400, self.refused(self.library.put, STORY, self.with_code(code)).status)
+
+    def test_code_that_does_not_fit_changes_nothing(self):
+        self.add_code()
+        self.give(b"[]")
+        self.refused(self.library.put, STORY, self.with_code(b"[]", 2000))
+        self.assertEqual(entry(CODE), self.library.get(STORY)["files"]["code"])
+
+    def test_code_of_the_largest_size_is_kept(self):
+        self.assertEqual("yours", self.add_code(b'{"a": "' + b"x" * (library.MAX_CODE - 9) + b'"}')["kept"])
+
+    def test_code_over_the_largest_size_is_400_before_it_is_sent(self):
+        story = self.with_code()
+        story["files"]["code"]["bytes"] = library.MAX_CODE + 1
+        self.assertEqual(400, self.refused(self.library.put, STORY, story).status)
+
+    def test_code_that_says_it_is_smaller_than_it_is_is_missing(self):
+        self.give(TEXT, SYNC, AUDIO, CODE)
+        story = self.with_code()
+        story["files"]["code"]["bytes"] = 1
+        self.assertEqual(["code"], self.refused(self.library.put, STORY, story).extra["missing"])
+
+    def test_code_damaged_on_the_drive_is_asked_for_again(self):
+        self.give(TEXT, SYNC, AUDIO, CODE)
+        self.damage(CODE, b"\x00" * len(CODE))
+        e = self.refused(self.library.put, STORY, self.with_code())
+        self.assertEqual((409, ["code"]), (e.status, e.extra["missing"]))
+
+    def test_code_damaged_on_the_drive_is_kept_once_it_is_sent_again(self):
+        self.give(TEXT, SYNC, AUDIO, CODE)
+        self.damage(CODE, b"\x00" * len(CODE))
+        self.assertEqual("yours", self.add_code()["kept"])
+
+    def test_the_same_story_again_with_its_code_cut_short_says_so(self):
+        self.add_code()
+        self.damage(CODE, CODE[:5])
+        self.assertEqual(["code"], self.refused(self.library.put, STORY, self.with_code()).extra["missing"])
+
+    def test_new_code_replaces_the_old(self):
+        self.add_code()
+        self.add_code(b"{}", 2000)
+        self.assertEqual((False, True), (self.stored(CODE).exists(), self.stored(b"{}").exists()))
+
+    def test_a_change_without_the_code_deletes_it(self):
+        self.add_code()
+        self.library.put(STORY, manifest(2000))
+        self.assertFalse(self.stored(CODE).exists())
+
+    def test_the_code_of_a_deleted_story_is_deleted(self):
+        self.add_code()
+        self.library.remove(STORY, "everywhere", 2000, "tablet")
+        self.assertFalse(self.stored(CODE).exists())
+
+    def test_the_code_of_a_story_is_never_cleaned_up(self):
+        self.add_code()
+        self.library.cleanup(WEEK, now=10 ** 12)
+        self.assertTrue(self.stored(CODE).exists())
+
+
 class ClockTest(LibraryCase):
     def test_a_change_after_the_clock_was_set_back_still_wins(self):
         self.add(500_000)

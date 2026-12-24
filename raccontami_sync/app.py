@@ -1,12 +1,12 @@
 """Lùccica server (the Raccontami server before the rename): syncs and narrates for the app.
 
-  POST /v1/jobs              multipart: audio=<file>, meta=<json {"lang","tokens"}>  -> {"id", "state"}
+  POST /v1/jobs              multipart: audio=<file>, meta=<json {"lang","tokens","silent"?}>  -> {"id", "state"}
   GET  /v1/jobs/{id}         -> {"state","stage","progress","etaSeconds","error"}
   GET  /v1/jobs/{id}/result  -> sync JSON (see pipeline.Result.to_json)
   GET  /v1/hello             -> {"app": "raccontami", "name", "version"}  (no token)
-  GET  /v1/health            -> {"ok", "gpu", "queue"}
+  GET  /v1/health            -> {"ok", "gpu", "queue", "capabilities"}
 
-  POST /v1/jobs/{id}/retext  JSON {"lang","tokens"} -> a new sync with the audio and transcript of job {id}
+  POST /v1/jobs/{id}/retext  JSON {"lang","tokens","silent"?} -> a new sync with the audio and transcript of job {id}
   POST /v1/narrations        JSON {"lang", "tokens", "paragraphs": [first token of each paragraph]}
                              -> {"id", "state"}: the desktop narrates the text with the language's voice
   GET  /v1/jobs/{id}/audio   -> the narrated audio (AAC in .m4a), once the narration is done
@@ -344,7 +344,7 @@ def _worker():
                 audio = next(j.dir.glob("audio.*"))
                 res = pipeline.run(models, audio, meta["tokens"], meta["lang"],
                                    progress=lambda s, f: j.set_progress(s, f),
-                                   transcript_cache=j.dir / "transcript.json")
+                                   transcript_cache=j.dir / "transcript.json", silent=meta.get("silent") or ())
                 (j.dir / "result.json").write_text(json.dumps(res.to_json(), ensure_ascii=False), encoding="utf-8")
                 j.state, j.stage, j.progress = "done", "done", 1.0
                 log(f"{j.label()}: done in {hm(time.monotonic() - j.started)} "
@@ -547,6 +547,9 @@ async def _lifespan(_app):
 app = FastAPI(title="Lùccica server", version=VERSION, lifespan=_lifespan,
               generate_unique_id_function=lambda route: route.name)  # the reference names a route by its function
 OPEN_PATHS = ("/v1/hello", "/")  # no token needed
+# what an app cannot see from the other fields of /v1/health (docs/api.md): "code" among a story's files in the
+# library, "silent" in a sync. A name stays for good once a server has said it
+CAPABILITIES = ("libraryCode", "syncSilent")
 apidoc.install(app, OPEN_PATHS)  # the API reference: /openapi.json, the docs site (tools/export_openapi.py)
 # token and size are checked here, before any of a request's body is read (see gate.py)
 MAX_UPLOAD = 4 * 1024 ** 3  # an audiobook; long ones are around 1 GB
@@ -568,7 +571,7 @@ def hello():
 def health():
     import torch
 
-    return {"ok": True, "version": app.version, "name": NAME,
+    return {"ok": True, "version": app.version, "name": NAME, "capabilities": list(CAPABILITIES),
             "gpu": _gpu_name(),
             "freeBytes": _free_bytes(),
             "gpuShare": gpu_share.read(GPU_SHARE_FILE),
@@ -613,17 +616,31 @@ async def create_job(request: Request):
         await request.close()  # the form's temporary file: the audio has been copied out of it
 
 
-def _sync_meta(m) -> tuple[str, list[str]]:
-    """The language and words of a sync, checked: 400 in plain words when they do not fit."""
+def _silent(m: dict, tokens: list[str]) -> list[int]:
+    """The words that are in the text but not in the audio (the symbols that mark who narrates, a block of code), by
+    their number, in order and each once. ValueError when they do not fit."""
+    silent = m.get("silent", [])
+    if not isinstance(silent, list) or not all(isinstance(k, int) and not isinstance(k, bool) and 0 <= k < len(tokens) for k in silent):
+        raise ValueError("silent")
+    return sorted(set(silent))
+
+
+def _sync_meta(m, what: str = "meta") -> tuple[str, list[str], list[int]]:
+    """The language, words and silent words of a sync, checked: 400 in plain words when they do not fit. [what] is
+    where they came: the form's meta field or the body."""
     try:
         lang, tokens = m["lang"], m["tokens"]
         assert isinstance(tokens, list) and tokens
         assert all(isinstance(t, str) for t in tokens)
     except Exception:
-        raise HTTPException(status_code=400, detail="meta must be JSON with lang and a non-empty tokens list")
+        raise HTTPException(status_code=400, detail=f"{what} must be JSON with lang and a non-empty tokens list")
+    try:
+        silent = _silent(m, tokens)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="silent must be a list of numbers of words in tokens, from 0")
     if lang not in pipeline.ALIGN_MODELS:
         raise HTTPException(status_code=400, detail=languages.missing(lang))  # plain words: the phone shows them
-    return lang, tokens
+    return lang, tokens, silent
 
 
 def _create_job(audio: UploadFile, meta: str):
@@ -631,7 +648,7 @@ def _create_job(audio: UploadFile, meta: str):
         m = json.loads(meta)
     except Exception:
         raise HTTPException(status_code=400, detail="meta must be JSON with lang and a non-empty tokens list")
-    lang, tokens = _sync_meta(m)
+    lang, tokens, silent = _sync_meta(m)
     tmp = JOBS / f"upload-{secrets.token_hex(6)}"
     h = hashlib.sha256()
     with open(tmp, "wb") as f:
@@ -639,13 +656,13 @@ def _create_job(audio: UploadFile, meta: str):
             h.update(chunk)
             f.write(chunk)
     suffix = Path(audio.filename or "audio.mp3").suffix.lower() or ".mp3"
-    return _job_from_file(tmp, h, suffix, m, lang, tokens)
+    return _job_from_file(tmp, h, suffix, m, lang, tokens, silent)
 
 
-def _job_from_file(tmp: Path, h, suffix: str, m: dict, lang: str, tokens: list[str]):
+def _job_from_file(tmp: Path, h, suffix: str, m: dict, lang: str, tokens: list[str], silent: list[int]):
     """A sync job from a received audiobook at [tmp], whose bytes [h] has hashed. The id is the hash of
     the audio and the words, so the same book sent again, in one request or in pieces, is the same job."""
-    h.update(json.dumps({"lang": lang, "tokens": tokens}, ensure_ascii=False).encode())
+    h.update(retext.words_key(lang, tokens, silent))
     job_id = h.hexdigest()[:20]
 
     if job_id in jobs and jobs[job_id].state != "failed" and not _outdated(jobs[job_id]):
@@ -662,7 +679,7 @@ def _job_from_file(tmp: Path, h, suffix: str, m: dict, lang: str, tokens: list[s
     if transcript is not None:
         (j.dir / "transcript.json").write_text(transcript, encoding="utf-8")
     tmp.replace(j.dir / f"audio{suffix}")
-    (j.dir / "meta.json").write_text(json.dumps({"lang": lang, "tokens": tokens}, ensure_ascii=False), encoding="utf-8")
+    (j.dir / "meta.json").write_text(json.dumps({"lang": lang, "tokens": tokens, "silent": silent}, ensure_ascii=False), encoding="utf-8")
     unfinished.write_label(j.dir, m.get("title"), m.get("device"))  # for people: not part of what the job is
     j.save()
     jobs[job_id] = j
@@ -723,7 +740,7 @@ async def upload_piece(upload_id: str, offset: int, request: Request):
           responses=apidoc.answers(apidoc.Job, {400: "The body does not fit, or the language is missing",
                                                 404: "The server does not know the upload", 409: "Not every byte has arrived yet"}))
 def job_from_upload(upload_id: str, body: dict = Body(...)):
-    lang, tokens = _sync_meta(body)
+    lang, tokens, silent = _sync_meta(body)
     try:
         part = uploads.complete_file(upload_id)
         suffix = uploads.suffix(upload_id)
@@ -733,7 +750,7 @@ def job_from_upload(upload_id: str, body: dict = Body(...)):
     with open(part, "rb") as f:
         while chunk := f.read(1 << 20):
             h.update(chunk)
-    view = _job_from_file(part, h, suffix, body, lang, tokens)
+    view = _job_from_file(part, h, suffix, body, lang, tokens, silent)
     uploads.remove(upload_id)  # the file has moved into the job (or was dropped as already there)
     return view
 
@@ -746,29 +763,23 @@ def job_from_upload(upload_id: str, body: dict = Body(...)):
 def retext_job(job_id: str, body: dict = Body(...)):
     """A new sync job with the old job's audio and transcript and new words: the phone read the
     book again (see retext.py), and nothing has to be sent or transcribed again."""
-    try:
-        lang, tokens = body["lang"], body["tokens"]
-        assert isinstance(tokens, list) and tokens and all(isinstance(t, str) for t in tokens)
-    except Exception:
-        raise HTTPException(status_code=400, detail="body must be JSON with lang and a non-empty tokens list")
-    if lang not in pipeline.ALIGN_MODELS:
-        raise HTTPException(status_code=400, detail=languages.missing(lang))
+    lang, tokens, silent = _sync_meta(body, "body")
     source = jobs.get(job_id)
     if source is None:
         raise HTTPException(status_code=404, detail=unfinished.JOB_GONE)
     # the very words that job synced (the phone could not download its result): its result is the answer
     if source.kind == "sync" and source.state in ("queued", "running", "done") and not _outdated(source) \
-            and retext.same_text(source.dir, lang, tokens):
+            and retext.same_text(source.dir, lang, tokens, silent):
         return source.view()
 
-    new_id = retext.job_id(source.dir, lang, tokens)
+    new_id = retext.job_id(source.dir, lang, tokens, silent)
     if new_id in jobs and jobs[new_id].state != "failed" and not _outdated(jobs[new_id]):
         return jobs[new_id].view()
     j = JobState(new_id)
     if j.dir.exists():
         shutil.rmtree(j.dir)
     try:
-        audio = retext.prepare(source.dir, j.dir, lang, tokens)
+        audio = retext.prepare(source.dir, j.dir, lang, tokens, silent)
     except retext.Refused as e:
         raise HTTPException(status_code=409, detail=str(e))
     unfinished.write_label(j.dir, body.get("title"), body.get("device"))
@@ -791,10 +802,7 @@ def create_narration(body: dict = Body(...)):
         # the first word to read: what is before it (title page, index) is in the text but not narrated
         start = body.get("start", 0)
         assert isinstance(start, int) and not isinstance(start, bool) and 0 <= start < len(tokens)
-        # words that are in the text but never spoken: the symbols that mark who narrates
-        silent = body.get("silent", [])
-        assert isinstance(silent, list) and all(isinstance(k, int) and not isinstance(k, bool) and 0 <= k < len(tokens) for k in silent)
-        silent = sorted(set(silent))
+        silent = _silent(body, tokens)
         # who narrates from which word on, and the voice of each: see narrate.plan_pieces
         narrators = body.get("narrators", [])
         assert isinstance(narrators, list) and len(narrators) <= 50_000
@@ -810,6 +818,8 @@ def create_narration(body: dict = Body(...)):
     except Exception:
         raise HTTPException(status_code=400, detail="body must be JSON with lang, a non-empty tokens list, paragraphs, "
                                                     "and optional start, silent, narrators and cast")
+    if len(tokens) - start == sum(k >= start for k in silent):  # a book of code only: it would be a narration of pauses
+        raise HTTPException(status_code=400, detail="There is nothing to narrate: every word of this text is marked as not read aloud.")
     # plain words: the phone shows them
     if lang not in pipeline.ALIGN_MODELS:
         raise HTTPException(status_code=400, detail=languages.missing(lang))

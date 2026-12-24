@@ -2420,6 +2420,20 @@
             ],
             "description": "The graphics card that does the work, or null without one."
           },
+          "capabilities": {
+            "default": [],
+            "description": "What this server can do besides the first version of the API; ignore a name you do not know. `libraryCode`: a story in the library may have a `code` file. `syncSilent`: a sync takes `silent`. Absent on an older server, which has neither.",
+            "examples": [
+              [
+                "libraryCode",
+                "syncSilent"
+              ]
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "queue": {
             "description": "Syncs waiting.",
             "type": "integer"
@@ -2676,6 +2690,13 @@
             "minItems": 1,
             "type": "array"
           },
+          "silent": {
+            "description": "Tokens that are in the text but not in the audiobook, such as a block of code, by their index: they get no time and are not in `textGaps`. Part of the job's id, unless it is empty. Needs `syncSilent` in `capabilities`: an older server ignores it.",
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "title": {
             "description": "What the story is called, shown on the server's page. Not part of the job's id.",
             "type": "string"
@@ -2756,7 +2777,7 @@
             "type": "integer"
           },
           "silent": {
-            "description": "Tokens that are in the text but never read aloud.",
+            "description": "Tokens that are in the text but never read aloud, by their index. Not every token from `start` on: that is `400`.",
             "items": {
               "type": "integer"
             },
@@ -3108,6 +3129,10 @@
             "$ref": "#/components/schemas/StoryAudio"
           },
           "cover": {
+            "$ref": "#/components/schemas/StoredFile"
+          },
+          "code": {
+            "description": "The book's blocks of code: a JSON object in UTF-8, at most 10 MB. The server checks no more of it. Needs `libraryCode` in `capabilities`: an older server answers `400`.",
             "$ref": "#/components/schemas/StoredFile"
           }
         },

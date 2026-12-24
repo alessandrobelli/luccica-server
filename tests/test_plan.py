@@ -46,6 +46,48 @@ class PlanStartTest(unittest.TestCase):
         self.assertEqual("", plan_pieces(tokens, [0, 1], silent=[0])[0]["say"])
 
 
+class PlanBlockTest(unittest.TestCase):
+    """A long block of code is many paragraphs with nothing to say: one pause, not a second for each."""
+    # words, three lines of code, words
+    tokens = "Once upon a time . x = 1 y = 2 z = 3 The end .".split()
+    paragraphs = [0, 5, 8, 11, 14]
+    code = range(5, 14)
+
+    def pauses(self, tokens, paragraphs, **more):
+        return [p["pause"] for p in plan_pieces(tokens, paragraphs, **more)]
+
+    def test_a_block_has_one_pause(self):
+        self.assertEqual([0.85, 1.0, 0.0, 0.0, 0.85], self.pauses(self.tokens, self.paragraphs, silent=self.code))
+
+    def test_a_block_is_not_spoken(self):
+        self.assertEqual(["", "", ""], [p["say"] for p in plan_pieces(self.tokens, self.paragraphs, silent=self.code)[1:4]])
+
+    def test_a_block_keeps_its_token_ranges(self):
+        ranges = lambda pieces: [(p["from"], p["to"]) for p in pieces]
+        self.assertEqual(ranges(plan_pieces(self.tokens, self.paragraphs)),
+                         ranges(plan_pieces(self.tokens, self.paragraphs, silent=self.code)))
+
+    def test_two_blocks_with_words_between_have_a_pause_each(self):
+        self.assertEqual([1.0, 0.85, 1.0], self.pauses("a b Once upon c d".split(), [0, 2, 4], silent=[0, 1, 4, 5]))
+
+    def test_scene_breaks_that_follow_each_other_keep_their_pauses(self):
+        self.assertEqual([0.85, 1.0, 1.0, 0.85], self.pauses("Once * * * * * * The".split(), [0, 1, 4, 7]))
+
+    def test_a_scene_break_next_to_a_block_keeps_its_pause(self):
+        self.assertEqual([1.0, 0.0, 1.0, 1.0], self.pauses("a b * * * c".split(), [0, 1, 2, 5], silent=[0, 1, 5]))
+
+    def test_a_scene_break_with_a_silent_mark_keeps_its_pause(self):
+        self.assertEqual([1.0, 1.0], self.pauses("a ) * * *".split(), [0, 1], silent=[0, 1]))
+
+    def test_a_block_that_goes_on_past_the_start_still_has_its_pause(self):
+        self.assertEqual([0.0, 1.0, 0.0, 0.85], self.pauses("a b c Once".split(), [0, 1, 2, 3], silent=[0, 1, 2], start=1))
+
+    def test_a_block_longer_than_a_piece_has_one_pause(self):
+        pauses = self.pauses(["word"] * 1000 + ["Once"], [0, 1000], silent=range(1000))
+        self.assertGreater(len(pauses), 3)
+        self.assertEqual(1.85, sum(pauses))
+
+
 STORY = "Once upon a time there was a piece of wood .".split()
 
 

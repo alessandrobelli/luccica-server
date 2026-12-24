@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import shutil
+from collections.abc import Sequence
 from pathlib import Path
 
 AUDIO_KEY = "audio_key.txt"  # which audio a job has, the same through any number of new texts
@@ -28,22 +29,29 @@ def audio_key(source: Path) -> str:
     return key.read_text(encoding="utf-8").strip() if key.exists() else source.name
 
 
-def job_id(source: Path, lang: str, tokens: list[str]) -> str:
+def words_key(lang: str, tokens: list[str], silent: Sequence[int] = ()) -> bytes:
+    """What a sync's id is made from besides its audio. [silent] is left out when there is none, so a book
+    sent before it existed keeps its job."""
+    key = {"lang": lang, "tokens": tokens, **({"silent": list(silent)} if silent else {})}
+    return json.dumps(key, ensure_ascii=False).encode()
+
+
+def job_id(source: Path, lang: str, tokens: list[str], silent: Sequence[int] = ()) -> str:
     """The new job's id: the same audio with the same words is the same job, so sending it twice
     returns the one already made."""
     h = hashlib.sha256(("retext:" + audio_key(source)).encode())
-    h.update(json.dumps({"lang": lang, "tokens": tokens}, ensure_ascii=False).encode())
+    h.update(words_key(lang, tokens, silent))
     return h.hexdigest()[:20]
 
 
-def same_text(source: Path, lang: str, tokens: list[str]) -> bool:
-    """Whether [source] already synced exactly these words in this language: then its own result
-    is the answer, and nothing needs doing again (the phone asked after it could not download it)."""
+def same_text(source: Path, lang: str, tokens: list[str], silent: Sequence[int] = ()) -> bool:
+    """Whether [source] already synced exactly these words in this language, with the same ones [silent]: then its
+    own result is the answer, and nothing needs doing again (the phone asked after it could not download it)."""
     try:
         meta = json.loads((source / "meta.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    return meta.get("lang") == lang and meta.get("tokens") == tokens
+    return meta.get("lang") == lang and meta.get("tokens") == tokens and (meta.get("silent") or []) == list(silent)
 
 
 def _audio(source: Path, lang: str) -> Path:
@@ -61,7 +69,7 @@ def _audio(source: Path, lang: str) -> Path:
     return audio
 
 
-def prepare(source: Path, target: Path, lang: str, tokens: list[str]) -> Path:
+def prepare(source: Path, target: Path, lang: str, tokens: list[str], silent: Sequence[int] = ()) -> Path:
     """Fills [target] with the old job's audio and transcript and the new words. Returns the audio.
     Raises Refused, leaving nothing behind, when [source] cannot give them."""
     audio = _audio(source, lang)
@@ -73,7 +81,8 @@ def prepare(source: Path, target: Path, lang: str, tokens: list[str]) -> Path:
             shutil.copy2(audio, target / audio.name)
         shutil.copy2(source / TRANSCRIPT, target / TRANSCRIPT)
         (target / AUDIO_KEY).write_text(audio_key(source), encoding="utf-8")
-        (target / "meta.json").write_text(json.dumps({"lang": lang, "tokens": tokens}, ensure_ascii=False), encoding="utf-8")
+        (target / "meta.json").write_text(json.dumps({"lang": lang, "tokens": tokens, "silent": list(silent)}, ensure_ascii=False),
+                                          encoding="utf-8")
     except BaseException:
         shutil.rmtree(target, ignore_errors=True)
         raise

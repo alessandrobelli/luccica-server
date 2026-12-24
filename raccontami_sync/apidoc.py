@@ -66,6 +66,10 @@ class Health(_Doc):
     version: str
     name: str
     gpu: Optional[str] = Field(description="The graphics card that does the work, or null without one.")
+    capabilities: list[str] = Field(
+        [], description="What this server can do besides the first version of the API; ignore a name you do not know. "
+                        "`libraryCode`: a story in the library may have a `code` file. `syncSilent`: a sync takes `silent`. "
+                        "Absent on an older server, which has neither.", examples=[["libraryCode", "syncSilent"]])
     queue: int = Field(description="Syncs waiting.")
     languages: list[str] = Field(description="The languages the server syncs, as codes like `en`.")
     narration: dict[str, str] = Field(description="The languages the server narrates, each with the label of its voice.")
@@ -104,6 +108,10 @@ class SyncMeta(_Doc):
     lang: str = Field(description="A language from `languages` in `GET /v1/health`.", examples=["en"])
     tokens: list[str] = Field(min_length=1, description="The book's words in order. The sync file refers to them by index.",
                               examples=[["Once", "upon", "a", "time,"]])
+    silent: Optional[list[int]] = Field(
+        None, description="Tokens that are in the text but not in the audiobook, such as a block of code, by their index: they "
+                          "get no time and are not in `textGaps`. Part of the job's id, unless it is empty. Needs `syncSilent` "
+                          "in `capabilities`: an older server ignores it.")
     title: Optional[str] = Field(None, description="What the story is called, shown on the server's page. Not part of the job's id.")
     device: Optional[str] = Field(None, description="Which device sent it, shown on the server's page. Not part of the job's id.")
 
@@ -121,7 +129,8 @@ class Narration(_Doc):
     paragraphs: list[int] = Field(description="The index of the first token of each paragraph.", examples=[[0]])
     start: Optional[int] = Field(
         None, description="The first token to read: the words before it (title page, index) are kept but not read. Leave it out for 0.")
-    silent: Optional[list[int]] = Field(None, description="Tokens that are in the text but never read aloud.")
+    silent: Optional[list[int]] = Field(None, description="Tokens that are in the text but never read aloud, by "
+                                                               "their index. Not every token from `start` on: that is `400`.")
     narrators: Optional[list[list[Any]]] = Field(
         None, description="`[[firstToken, \"<narrator>\"], ...]` in increasing order: who reads from which token on. "
                           "Send it with `cast`, or neither: one voice then reads everything.")
@@ -200,6 +209,9 @@ class StoryFiles(_Doc):
     sync: Optional[StoredFile] = Field(None, description="Its sync file. Required unless the kind is `text`.")
     audio: Optional[StoryAudio] = Field(None, description="Required unless the kind is `text`.")
     cover: Optional[StoredFile] = None
+    code: Optional[StoredFile] = Field(
+        None, description="The book's blocks of code: a JSON object in UTF-8, at most 10 MB. The server checks no more of it. Needs "
+                          "`libraryCode` in `capabilities`: an older server answers `400`.")
 
 
 class Story(_Doc):

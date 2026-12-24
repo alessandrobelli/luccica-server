@@ -70,9 +70,15 @@ under the code.
 `GET /v1/hello` (no token) → `{"app": "raccontami", "name", "version"}`. The app's "Search local network" uses it.
 `app` keeps the old name for good: every app version searches for it.
 
-`GET /v1/health` → `{"ok", "version", "name", "gpu", "queue", "languages": ["en","it"], "narration": {"it": "<voice label>", ...}, "voices": {"it": [{"id", "label", "gender"}], ...}, "library": {"version": 1, "stories", "bytes", "freeBytes", "maxFileBytes"}, "freeBytes", "gpuShare", "latestUrl", "updatesBySelf", "reportUrl"}`.
+`GET /v1/health` → `{"ok", "version", "name", "capabilities": ["libraryCode", "syncSilent"], "gpu", "queue", "languages": ["en","it"], "narration": {"it": "<voice label>", ...}, "voices": {"it": [{"id", "label", "gender"}], ...}, "library": {"version": 1, "stories", "bytes", "freeBytes", "maxFileBytes"}, "freeBytes", "gpuShare", "latestUrl", "updatesBySelf", "reportUrl"}`.
 The app's "Test and save" shows `name`, `gpu` and `queue`.
 
+- `capabilities`: what the server can do that no other field shows. Ignore names you do not know. Absent: an older
+  server, with none of them.
+  - `libraryCode`: a story in the library may have a `code` file (see Library). It says nothing about whether the
+    server keeps a library: that is `library`. Without it a manifest with `code` is `400`.
+  - `syncSilent`: a sync takes `silent` (see Sync an audiobook). Without it the field is ignored, and those words are
+    looked for in the audio like any other.
 - `languages`: those the server syncs: `RACCONTAMI_LANGUAGES` (English and Italian when not set) plus any
   `RACCONTAMI_ALIGN_MODEL_<XX>`.
 - `narration`: the voice of each language whose voice model is installed.
@@ -111,9 +117,16 @@ running sync is `409`: it ends by itself.
 
 ### Sync an audiobook
 
-`POST /v1/jobs`, multipart: `audio` = the file, `meta` = `{"lang": "en", "tokens": [...], "title"?, "device"?}`.
+`POST /v1/jobs`, multipart: `audio` = the file, `meta` = `{"lang": "en", "tokens": [...], "silent"?, "title"?, "device"?}`.
 Tokens are the book's words split at whitespace, in order; the sync file refers to their indexes. `title` and
 `device` are shown on the server's page and are not part of the id.
+
+`silent` (servers with `syncSilent`): token indexes that are in the text but not in the audiobook, such as a block of
+code. They are never looked for in the audio, so they have no unit in the sync file, and no range in `textGaps`
+holds one: a gap around them is given as two. The other tokens keep their indexes. Order and repeats do not matter.
+It is part of the job's id, except when it is empty: left out or `[]` gives the id the same book had before the field
+existed. An index outside `tokens`, or anything but a list of whole numbers, is `400`. If the audiobook does read
+the block aloud, that stretch is an `audioGaps` entry when it is long enough.
 
 **In pieces** (apps from 0.2.0), so a send that stops goes on from where it stopped:
 
@@ -128,7 +141,8 @@ Tokens are the book's words split at whitespace, in order; the sync file refers 
   until every byte has arrived. The upload is then gone.
 
 **New text, same audio:** `POST /v1/jobs/{id}/retext` with the same fields as `meta` → a new sync job with the
-audio and transcript of job `{id}`. The very words job `{id}` was made with return job `{id}` itself. `404`:
+audio and transcript of job `{id}`. The very words job `{id}` was made with, and the same `silent`, return job `{id}`
+itself. To add `silent` to a book already synced, use this: `POST /v1/jobs` would transcribe the audio again. `404`:
 unknown job. `409`: it cannot give its audio (not transcribed yet, a narration, another language). On any answer
 but 200 the phone uses `POST /v1/jobs`, which also covers older servers (`404` or `405`).
 
@@ -139,7 +153,10 @@ and optionally `title`, `device` and:
 
 - `start`: the first token to read; the words before it are not narrated. Left out for 0, so a book sent before
   it existed keeps its job.
-- `silent`: token indexes that are never spoken (the symbols that mark a narrator).
+- `silent`: token indexes that are never spoken (the symbols that mark a narrator, a block of code). Paragraphs of only
+  such tokens that follow each other take one pause of a second together, not one each; a scene break like `* * *`
+  that is not in `silent` keeps its own. A narration made before this keeps its pauses. When every token from `start`
+  on is in `silent` there is nothing to narrate: `400`.
 - `narrators`: `[[firstToken, "<narrator>"], ...]`, in increasing order, and `cast`: `{"<narrator>": "<voice id>"}`
   with ids from `voices` in `/v1/health`. Both or neither.
 
@@ -219,10 +236,15 @@ characters). Files are named by the SHA-256 of their bytes (64 lowercase hex cha
  "files": {"text":  {"sha256": "...", "bytes": 412345},
            "sync":  {"sha256": "...", "bytes": 698211},
            "audio": {"sha256": "...", "bytes": 412000000, "name": "audio.mp3"},
-           "cover": {"sha256": "...", "bytes": 84512}}}
+           "cover": {"sha256": "...", "bytes": 84512},
+           "code":  {"sha256": "...", "bytes": 5120}}}
 ```
 
-`text` is required; `sync` and `audio` too, except for the kind `text`, which has neither; `cover` is optional.
+`text` is required; `sync` and `audio` too, except for the kind `text`, which has neither; `cover` and
+`code` are optional. `code` (servers with `libraryCode`) is the book's blocks of code: a JSON object in UTF-8, at most
+10 MB (10,485,760 bytes). The server checks that and nothing more of it, when the manifest names it: `400` when it
+does not fit. An app that does not know `code` leaves it out when it sends a change of the story, and the server then
+deletes it like any file only the old manifest had.
 `deviceName`, `createdAt` and `durationMs` are optional. The server sets `textKey` itself, from the hash of the text.
 Other fields are kept and given back, so the app can add its own (at most 1 MB in all, counted as the server keeps it,
 with `textKey`; nested at most 20 levels deep: more is `400`).

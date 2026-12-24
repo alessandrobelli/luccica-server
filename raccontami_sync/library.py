@@ -31,9 +31,10 @@ from .jsonfile import read_json, write_json
 MAX_MANIFEST = 1024 ** 2
 MAX_DEPTH = 20
 MAX_TITLE = 300
+MAX_CODE = 10 * 1024 ** 2  # the code blocks of a book: read whole, to see that it is JSON
 MAX_NAME = 60
 KINDS = ("audiobook", "narration", "text")
-FILES = ("text", "sync", "audio", "cover")
+FILES = ("text", "sync", "audio", "cover", "code")
 PLACES = ("everywhere", "server")
 _ID = re.compile(r"[0-9a-f]{8,32}")
 _SHA = re.compile(r"[0-9a-f]{64}")
@@ -160,7 +161,10 @@ class Library:
             if known and known["updatedAt"] >= story["updatedAt"] and known != story:
                 return {"kept": "server", "story": known}
             if lacking := self._lacking(story_id, story["files"]):  # also of the same one again: a file may be damaged by now
-                raise LibraryError(409, "The server does not have every file of this story yet.", missing=lacking)
+                raise _not_here(lacking)
+            code = story["files"].get("code")
+            if code and code["sha256"] != (known["files"].get("code", {}).get("sha256") if known else None):
+                self._check_code(story_id, code["sha256"])
             if known == story:  # its answer was lost on the way
                 return {"kept": "yours", "story": known}
             with _disk():
@@ -229,6 +233,17 @@ class Library:
                 lacking.append(name)
         return sorted(lacking)
 
+    def _check_code(self, story_id: str, sha256: str) -> None:
+        """A story's code file is a JSON object in UTF-8: another phone could do nothing with anything else. Only seen
+        here, with the manifest: when a file comes, nobody says yet what it is. Bytes with another hash were damaged
+        on the drive, so they are asked for again."""
+        with _disk():
+            content = self._path(story_id, sha256).read_bytes()
+        if hashlib.sha256(content).hexdigest() != sha256:
+            raise _not_here(["code"])
+        if not _json_object(content):
+            raise _does_not_fit("the code file is not a JSON object")
+
     def _path(self, story_id: str, sha256: str) -> Path:
         # both become part of a path: nothing but their own pattern gets through
         if not _ID.fullmatch(story_id) or not _SHA.fullmatch(sha256):
@@ -267,6 +282,16 @@ def _too_deep(value, limit: int) -> bool:
     return False
 
 
+def _json_object(content: bytes) -> bool:
+    def no_number(name: str):
+        raise ValueError(name)  # NaN and Infinity: Python reads them, JSON does not have them
+
+    try:
+        return isinstance(json.loads(content.decode("utf-8"), parse_constant=no_number), dict)
+    except (ValueError, RecursionError):  # not UTF-8, not JSON, or nested too deep to read
+        return False
+
+
 def _unlink(path: Path) -> bool:
     """False when it stays: Windows does not delete a file that is open. cleanup() tries again."""
     try:
@@ -288,6 +313,10 @@ def _disk():
 
 def _is_gone(mark: dict) -> LibraryError:
     return LibraryError(410, "This story was deleted from the server's library.", gone=mark)
+
+
+def _not_here(files: list[str]) -> LibraryError:
+    return LibraryError(409, "The server does not have every file of this story yet.", missing=files)
 
 
 def _does_not_fit(what: str) -> LibraryError:
@@ -339,6 +368,8 @@ def _checked(story_id: str, body) -> dict:
         raise _does_not_fit("the files its kind has")
     if "audio" in files and not (isinstance(files["audio"].get("name"), str) and _AUDIO_NAME.fullmatch(files["audio"]["name"])):
         raise _does_not_fit("the name of the audio file")
+    if "code" in files and files["code"]["bytes"] > MAX_CODE:
+        raise _does_not_fit("the code file is too large")
     story = {k: v for k, v in body.items() if k != "position"}  # the server adds it to its answers
     story["textKey"] = files["text"]["sha256"][:32]  # how the app makes the key of a reading position
     if len(json.dumps(story, ensure_ascii=False).encode("utf-8")) > MAX_MANIFEST:  # as kept: it is read again at the next start

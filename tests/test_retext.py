@@ -1,5 +1,6 @@
 """Run from the repository root with:  python -m unittest discover tests"""
 
+import hashlib
 import json
 import tempfile
 import unittest
@@ -94,6 +95,33 @@ class Retext(unittest.TestCase):
     def test_another_language_is_another_text(self):
         source = finished_sync(self.root)
         self.assertFalse(retext.same_text(source, "it", ["old", "words"]))
+
+    def test_a_sync_from_before_silent_words_has_the_id_it_had(self):
+        # made here as it was then: a change of the id would do every book on the server again
+        source = finished_sync(self.root)
+        before = hashlib.sha256(("retext:" + "a" * 20).encode() + b'{"lang": "en", "tokens": ["x"]}').hexdigest()[:20]
+        self.assertEqual([before] * 2, [retext.job_id(source, "en", ["x"]), retext.job_id(source, "en", ["x"], [])])
+
+    def test_other_silent_words_give_another_job(self):
+        source = finished_sync(self.root)
+        self.assertEqual(3, len({retext.job_id(source, "en", ["x", "y"], silent) for silent in ([], [0], [1])}))
+
+    def test_the_new_job_has_the_silent_words(self):
+        source = finished_sync(self.root)
+        retext.prepare(source, self.root / "new", "en", ["new", "words"], [1])
+        self.assertEqual([1], json.loads((self.root / "new" / "meta.json").read_text(encoding="utf-8"))["silent"])
+
+    def test_the_same_words_with_others_silent_are_another_text(self):
+        source = finished_sync(self.root)
+        self.assertFalse(retext.same_text(source, "en", ["old", "words"], [1]))
+
+    def test_the_same_words_with_the_same_silent_are_the_same_text(self):
+        retext.prepare(finished_sync(self.root), self.root / "new", "en", ["new", "words"], [1])
+        self.assertTrue(retext.same_text(self.root / "new", "en", ["new", "words"], [1]))
+
+    def test_words_that_are_no_longer_silent_are_another_text(self):
+        retext.prepare(finished_sync(self.root), self.root / "new", "en", ["new", "words"], [1])
+        self.assertFalse(retext.same_text(self.root / "new", "en", ["new", "words"]))
 
     def test_a_job_without_meta_is_never_the_same_text(self):
         source = finished_sync(self.root)

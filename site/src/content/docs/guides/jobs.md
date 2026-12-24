@@ -84,6 +84,10 @@ When a book's text changed but its audiobook did not, `POST /v1/jobs/{id}/retext
 where `{id}` is the earlier sync, answers with a new sync job. It reuses the audio and the transcript, so
 it takes minutes. The very same words answer with job `{id}` itself.
 
+Words that are in the text but not in the audiobook, such as a block of code, go in `silent`, a list of token
+indexes, here and in `meta`: they get no time and are not reported as missing. It needs `syncSilent` in
+`capabilities` of `GET /v1/health`; an older server ignores it.
+
 On any answer but `200`, send the audiobook again the usual way:
 
 - `404`: the server does not know job `{id}`, or is too old for this request (also `405`).

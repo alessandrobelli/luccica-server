@@ -14,7 +14,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 import numpy as np
 import torch
@@ -263,8 +263,22 @@ class Result:
         }
 
 
+def _text_gaps(owners: list[int], silent: set[int]) -> list[dict]:
+    """The tokens [owners] of words never read aloud, as ranges. A range stops at a [silent] token: those are
+    not missing from the audio, nobody expected them there."""
+    gaps: list[dict] = []
+    for d in owners:
+        if gaps and silent.isdisjoint(range(gaps[-1]["to"] + 1, d)):
+            gaps[-1]["to"] = d
+        else:
+            gaps.append({"from": d, "to": d})
+    return gaps
+
+
 def run(models: Models, audio_path: Path, tokens: list[str], lang: str, progress: Progress,
-        transcript_cache: Path | None = None) -> Result:
+        transcript_cache: Path | None = None, silent: Iterable[int] = ()) -> Result:
+    """The tokens numbered in [silent] (a block of code in the text) are not looked for in the audio: they get no
+    time and are no gap. The others keep their numbers."""
     import json
 
     progress("decode", 0.0)
@@ -275,7 +289,10 @@ def run(models: Models, audio_path: Path, tokens: list[str], lang: str, progress
     # match words from display tokens
     A: list[str] = []
     owner: list[int] = []
+    silent = set(silent)
     for d, tok in enumerate(tokens):
+        if d in silent:
+            continue
         for p in norm_parts(tok, lang):
             A.append(p)
             owner.append(d)
@@ -386,7 +403,7 @@ def run(models: Models, audio_path: Path, tokens: list[str], lang: str, progress
             units[k][3] = units[k + 1][2]
     units = [[u[0], u[1], round(u[2], 3), round(u[3], 3)] for u in units]
 
-    text_gaps = [{"from": owner[a], "to": owner[b]} for a, b in text_gap_ranges if a <= b]
+    text_gaps = [gap for a, b in text_gap_ranges for gap in _text_gaps(owner[a:b + 1], silent)]
     stats = {
         "audioSeconds": round(duration, 1),
         "matchWords": len(A),

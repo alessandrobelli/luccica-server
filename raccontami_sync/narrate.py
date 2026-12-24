@@ -139,7 +139,8 @@ def plan_pieces(tokens: list[str], paragraphs: list[int], start: int = 0, silent
     token numbers stay the same, but they are not spoken and take no time.
 
     The tokens numbered in [silent] (the symbols that mark who narrates) are never spoken:
-    they stay in their piece, so the reader still shows them, without a time.
+    they stay in their piece, so the reader still shows them, without a time. Pieces of only such
+    tokens that follow each other (a long block of code) share one pause.
 
     [narrators] says who tells the story from which token on, as [first token, name] in order,
     and [cast] which voice each name has. A piece never crosses a change of narrator, and one
@@ -150,13 +151,17 @@ def plan_pieces(tokens: list[str], paragraphs: list[int], start: int = 0, silent
     starts = sorted(set(p for p in list(paragraphs) + changes if 0 <= p < len(tokens)) | {0})
     bounds = list(zip(starts, starts[1:] + [len(tokens)]))
     pieces: list[dict] = []
+    in_block = False  # the piece before was all silent tokens, and has its pause
 
     def add(a: int, b: int, pause: float):
+        nonlocal in_block
         say = speakable([t for k, t in enumerate(tokens[a:b], a) if k not in silent])
-        if b <= start:
+        block = b > start and all(k in silent for k in range(a, b))
+        if b <= start or block and in_block:
             say, pause = "", 0.0
         elif not any(ch.isalnum() for ch in say):
             say, pause = "", PAUSE_EMPTY
+        in_block = block
         pieces.append({"i": len(pieces), "from": a, "to": b - 1, "say": say, "pause": pause})
 
     for a, b in bounds:

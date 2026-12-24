@@ -31,6 +31,7 @@ as whitespace. Regular-expression libraries may also disagree on lines that hold
 
 ## A job's id comes from what you send
 
-The id is a hash of the audio and the tokens for a sync; of the tokens, the paragraphs and the voice for a
-narration (with `start`, `silent`, `narrators` and `cast` when given). Sending the same thing again gives the
-same job, finished or not. `title` and `device` only name the job on the server's page.
+The id is a hash of the audio and the tokens for a sync (with `silent` when given); of the tokens, the
+paragraphs and the voice for a narration (with `start`, `silent`, `narrators` and `cast` when given). Sending
+the same thing again gives the same job, finished or not. `title` and `device` only name the job on the
+server's page.
