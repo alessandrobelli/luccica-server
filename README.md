@@ -164,6 +164,8 @@ Italian or Turkish. Each job can be:
   can't be held; it ends by itself, usually within minutes;
 - **continued** or **deleted**.
 
+It also lists **Notes** kept for your other devices, with a **Delete** button for each book.
+
 ### Window, icon or console (Windows)
 
 - **Window** (Start menu, **Lùccica server**): shows how to connect the phone and what happens.
@@ -248,7 +250,7 @@ remembers the one it was paired with, by the code you compared.
 
 ## Privacy
 
-Your books, audiobooks, narrations and reading positions stay on your computer and the phones you pair
+Your books, audiobooks, narrations, reading positions, notes and shelf groups stay on your computer and the phones you pair
 with it. Nothing is sent to the author or to any analytics service, and there are no accounts.
 
 The server and its installer go on the internet only for these:

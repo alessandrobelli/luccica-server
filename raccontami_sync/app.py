@@ -17,6 +17,10 @@
                                 or deletes a sync the server is not working on (409 while it runs)
   POST /v1/gpu-share         JSON {"share": 10-100} -> {"share"}: how much of the graphics card the work takes
 
+  GET  /v1/notes             -> the books with notes (notes.py)
+  GET/PUT/DELETE /v1/notes/{key} -> one book's notes; a PUT merges and answers with the result
+  GET/PUT /v1/groups         -> the groups on the shelf (groups.py); a PUT merges the same way
+
 Narrations run on their own queue, so a book narrated overnight does not hold up
 audiobook syncs (unless RACCONTAMI_ONE_JOB=1: then they take turns, for small GPUs).
 They resume after a restart from the last finished piece.
@@ -65,12 +69,15 @@ from starlette.requests import ClientDisconnect  # noqa: E402
 from starlette.responses import JSONResponse, Response  # noqa: E402
 
 from . import aligners, apidoc, awake, banner, books, cleanup, connect_window, desktopwindow, envs, gpu_share, langmanage, languages, narrate, pairing, paths, pipeline, retext, serverwindow, settings, single, tray, unfinished  # noqa: E402
+from .disk import full_as  # noqa: E402
 from .gate import Gate  # noqa: E402
+from .groups import Groups, TooMany, valid as valid_groups  # noqa: E402
 from .jobform import read_job_form  # noqa: E402
 from .uploads import UploadError, Uploads  # noqa: E402
 from .jsonfile import read_json, write_json  # noqa: E402
 from .library import Library, LibraryError, folder as library_folder  # noqa: E402
-from .positions import Positions, valid as valid_position  # noqa: E402
+from .notes import MAX_BYTES as MAX_NOTES_BODY, Notes, TooLarge, valid as valid_notes  # noqa: E402
+from .positions import KEY as BOOK_KEY, Positions, valid as valid_position  # noqa: E402
 from .version import LATEST, REPORT, VERSION  # noqa: E402
 
 JOBS = DATA / "jobs"
@@ -548,15 +555,17 @@ app = FastAPI(title="Lùccica server", version=VERSION, lifespan=_lifespan,
               generate_unique_id_function=lambda route: route.name)  # the reference names a route by its function
 OPEN_PATHS = ("/v1/hello", "/")  # no token needed
 # what an app cannot see from the other fields of /v1/health (docs/api.md): "code" among a story's files in the
-# library, "silent" in a sync. A name stays for good once a server has said it
-CAPABILITIES = ("libraryCode", "syncSilent")
+# library, "silent" in a sync, the routes of the notes and of the groups, "pictures" among a story's files. A name
+# stays for good once a server has said it
+CAPABILITIES = ("libraryCode", "syncSilent", "notes", "groups", "libraryPictures")
 apidoc.install(app, OPEN_PATHS)  # the API reference: /openapi.json, the docs site (tools/export_openapi.py)
 # token and size are checked here, before any of a request's body is read (see gate.py)
 MAX_UPLOAD = 4 * 1024 ** 3  # an audiobook; long ones are around 1 GB
 uploads = Uploads(DATA / "uploads", MAX_UPLOAD)  # audiobooks sent in pieces (uploads.py)
 UPLOAD_MAX_AGE_S = 7 * 24 * 3600  # an upload never finished is deleted after a week
 MAX_BODY = 64 * 1024 ** 2  # everything else, the text of a long book included
-app.add_middleware(Gate, token=TOKEN, open_paths=OPEN_PATHS, default_limit=MAX_BODY, limits={"/v1/jobs": MAX_UPLOAD})
+app.add_middleware(Gate, token=TOKEN, open_paths=OPEN_PATHS, default_limit=MAX_BODY,
+                   limits={"/v1/jobs": MAX_UPLOAD, "/v1/notes/": MAX_NOTES_BODY})
 
 
 @app.get("/v1/hello", tags=["Connect"], summary="Is this a Lùccica server?", responses=apidoc.answers(apidoc.Hello))
@@ -1289,6 +1298,88 @@ def put_position(key: str, body: dict = Body(...)):
     if given is None:
         raise HTTPException(status_code=400, detail="body must be JSON with token, at and device; the key is the book's hash")
     return positions.put(key, *given)  # the newest known, which may be another device's
+
+
+# ---- the notes made in the books (notes.py), so another device has them too
+
+notes = Notes(DATA / "notes")
+
+
+def _book_key(key: str) -> None:
+    if not BOOK_KEY.fullmatch(key):
+        raise HTTPException(status_code=400, detail="the key is the book's hash")
+
+
+@app.get("/v1/notes", dependencies=[Depends(auth)], tags=["Notes"], summary="Every book with notes",
+         responses=apidoc.answers(apidoc.NotesList))
+def list_notes():
+    """The books the server keeps notes or delete marks of, the last changed first."""
+    return {"books": notes.all()}
+
+
+@app.get("/v1/notes/{key}", dependencies=[Depends(auth)], tags=["Notes"], summary="One book's notes",
+         responses=apidoc.answers(apidoc.BookNotes, {400: "The key does not fit", 404: "No notes for this book"}))
+def get_notes(key: str):
+    _book_key(key)
+    found = notes.get(key)
+    if found is None:
+        raise HTTPException(status_code=404, detail="no notes for this book")
+    return found
+
+
+@app.put("/v1/notes/{key}", dependencies=[Depends(auth)], tags=["Notes"], summary="Send a book's notes and take the merged ones",
+         openapi_extra=apidoc.body(apidoc.PutBookNotes),
+         responses=apidoc.answers(apidoc.BookNotes, {400: "The body or the key does not fit, or the book would have too many notes",
+                                                     507: "The drive is full"}))
+def put_notes(key: str, body: dict = Body(...)):
+    """Merged note by note: of two versions of a note the newer wins, and a note that is missing is not deleted."""
+    given = valid_notes(key, body)
+    if given is None:
+        raise HTTPException(status_code=400, detail="body must be JSON with notes and deleted, and optionally title and "
+                                                    "lang; the key is the book's hash")
+    try:
+        with full_as(HTTPException):
+            return notes.put(key, *given)
+    except TooLarge:
+        raise HTTPException(status_code=400, detail="This book has more notes than the server keeps.")
+
+
+@app.delete("/v1/notes/{key}", dependencies=[Depends(auth)], tags=["Notes"], summary="Delete a book's notes from the server",
+            responses=apidoc.answers(apidoc.DeletedNotes, {400: "The key does not fit", 404: "No notes for this book"}))
+def delete_notes(key: str):
+    """For the server's page. The marks go too: a device that has the notes and sends them again brings them back."""
+    _book_key(key)
+    if not notes.delete(key):
+        raise HTTPException(status_code=404, detail="no notes for this book")
+    log(f"notes: those of book {key[:8]} deleted")
+    return {"deleted": key}
+
+
+# ---- the groups on the shelf (groups.py)
+
+groups = Groups(DATA / "groups.json")
+
+
+@app.get("/v1/groups", dependencies=[Depends(auth)], tags=["Book groups"], summary="The groups on the shelf",
+         responses=apidoc.answers(apidoc.BookGroups))
+def get_groups():
+    return groups.get()
+
+
+@app.put("/v1/groups", dependencies=[Depends(auth)], tags=["Book groups"], summary="Send the groups and take the merged ones",
+         openapi_extra=apidoc.body(apidoc.PutBookGroups),
+         responses=apidoc.answers(apidoc.BookGroups, {400: "The body does not fit, or there would be too many groups",
+                                                      507: "The drive is full"}))
+def put_groups(body: dict = Body(...)):
+    """Merged group by group, as the notes are. A book is left in one group only: the group changed last."""
+    given = valid_groups(body)
+    if given is None:
+        raise HTTPException(status_code=400, detail="body must be JSON with groups and deleted")
+    try:
+        with full_as(HTTPException):
+            return groups.put(*given)
+    except TooMany:
+        raise HTTPException(status_code=400, detail="There are more groups than the server keeps.")
 
 
 # ---- the library: a copy of each finished story, for another phone (library.py)

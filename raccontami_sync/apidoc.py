@@ -27,6 +27,8 @@ TAGS = [
     {"name": "Jobs", "description": "Following a sync or a narration and getting its sync file."},
     {"name": "Reading positions", "description": "Where a reader stopped, shared between their devices."},
     {"name": "Library", "description": "A copy of each finished story, so another device gets it without syncing or narrating again."},
+    {"name": "Notes", "description": "The notes made in each book, merged between a reader's devices."},
+    {"name": "Book groups", "description": "The groups on the shelf, merged between a reader's devices."},
     {"name": "Phone models", "description": "Model files for syncing on the phone itself."},
     {"name": "Server page", "description": "Used by the server's own page. Not part of the stable API: they may change."},
 ]
@@ -69,7 +71,9 @@ class Health(_Doc):
     capabilities: list[str] = Field(
         [], description="What this server can do besides the first version of the API; ignore a name you do not know. "
                         "`libraryCode`: a story in the library may have a `code` file. `syncSilent`: a sync takes `silent`. "
-                        "Absent on an older server, which has neither.", examples=[["libraryCode", "syncSilent"]])
+                        "`notes`: the `/v1/notes` routes. `groups`: the `/v1/groups` routes. `libraryPictures`: a story in "
+                        "the library may have a `pictures` file. Absent on an older server, which has none of them.",
+        examples=[["libraryCode", "syncSilent", "notes", "groups", "libraryPictures"]])
     queue: int = Field(description="Syncs waiting.")
     languages: list[str] = Field(description="The languages the server syncs, as codes like `en`.")
     narration: dict[str, str] = Field(description="The languages the server narrates, each with the label of its voice.")
@@ -212,6 +216,11 @@ class StoryFiles(_Doc):
     code: Optional[StoredFile] = Field(
         None, description="The book's blocks of code: a JSON object in UTF-8, at most 10 MB. The server checks no more of it. Needs "
                           "`libraryCode` in `capabilities`: an older server answers `400`.")
+    pictures: Optional[StoredFile] = Field(
+        None, description="The book's pictures: a ZIP archive of flat files (stored or deflated) with a `pictures.json`, "
+                          "`{\"version\", \"textKey\", \"pictures\": [{\"file\", ...}]}`. At most 200 MB, 300 MB unpacked "
+                          "and 2,000 pictures; `pictures.json` at most 10 MB. Needs `libraryPictures` in `capabilities`: "
+                          "an older server answers `400`.")
 
 
 class Story(_Doc):
@@ -277,6 +286,79 @@ class Book(_Doc):
     at: Optional[int] = Field(None, description="When it was last changed, in seconds since 1970.")
 
 
+class NoteItem(_Doc):
+    id: str = Field(min_length=1, max_length=64, description="Made by the device: letters, digits, `_` and `-`.")
+    first: int = Field(ge=-1, description="The first token of the note; -1 when its place was lost.")
+    last: int = Field(ge=-1, description="Its last token.")
+    quote: str = Field(max_length=20000, description="The words as they were shown.")
+    chapter: str = Field("", max_length=300)
+    color: Literal["green", "blue", "pink", "orange"]
+    note: str = Field("", max_length=20000, description="What the reader wrote.")
+    createdAt: int = Field(ge=0, description="In milliseconds since 1970.")
+    editedAt: Optional[int] = Field(None, ge=0, description="When it was last changed: `createdAt` when left out.")
+
+
+class DeletedNoteItem(_Doc):
+    id: str = Field(min_length=1, max_length=64)
+    at: int = Field(gt=0, description="When it was deleted, in milliseconds since 1970.")
+
+
+class NotesSummary(_Doc):
+    key: str
+    title: str
+    lang: str
+    count: int = Field(description="How many notes it has.")
+    updatedAt: int = Field(description="The newest time among its notes and delete marks.")
+
+
+class NotesList(_Doc):
+    books: list[NotesSummary] = Field(description="The last changed first.")
+
+
+class BookNotes(_Doc):
+    key: str
+    title: str
+    lang: str
+    updatedAt: int = Field(description="The newest time among its notes and delete marks; 0 when it has neither.")
+    notes: list[NoteItem]
+    deleted: list[DeletedNoteItem]
+
+
+class PutBookNotes(_Doc):
+    title: Optional[str] = Field(None, max_length=300, description="The book's; left out or empty, the one kept stays.")
+    lang: Optional[str] = Field(None, max_length=20)
+    notes: list[NoteItem] = Field(max_length=10000, description="A book keeps at most 10,000; 16 MB in all.")
+    deleted: list[DeletedNoteItem] = Field(max_length=20000)
+
+
+class DeletedNotes(_Doc):
+    deleted: str = Field(description="The book's key.")
+
+
+class BookGroupItem(_Doc):
+    id: str = Field(min_length=1, max_length=64, description="Made by the device: letters, digits, `_` and `-`.")
+    name: str = Field("", max_length=200)
+    bookIds: list[str] = Field(min_length=2, max_length=500, description="The stories' ids, each once, at most 64 characters.")
+    createdAt: int = Field(ge=0, description="In milliseconds since 1970.")
+    updatedAt: Optional[int] = Field(None, ge=0, description="When it was last changed: `createdAt` when left out.")
+
+
+class DeletedGroupItem(_Doc):
+    id: str = Field(min_length=1, max_length=64)
+    at: int = Field(gt=0, description="When it was deleted, in milliseconds since 1970.")
+
+
+class BookGroups(_Doc):
+    updatedAt: int = Field(description="The newest time among the groups and delete marks; 0 when there are none.")
+    groups: list[BookGroupItem]
+    deleted: list[DeletedGroupItem]
+
+
+class PutBookGroups(_Doc):
+    groups: list[BookGroupItem] = Field(max_length=500)
+    deleted: list[DeletedGroupItem] = Field(max_length=2000)
+
+
 class Books(_Doc):
     books: list[Book] = Field(description="Largest first.")
     bytes: int = Field(description="What they take together.")
@@ -304,12 +386,15 @@ class Deleted(_Doc):
 
 
 # where an optional field is left out rather than null: in requests (the routes refuse null) and in the sync file
-NEVER_NULL = ("SyncMeta", "Narration", "PositionIn", "RemoveLanguage", "AddLanguage", "SyncFile", "Story", "StoryFiles", "FileSource")
+NEVER_NULL = ("SyncMeta", "Narration", "PositionIn", "RemoveLanguage", "AddLanguage", "SyncFile", "Story", "StoryFiles", "FileSource",
+              "NoteItem", "PutBookNotes", "BookGroupItem")
 SERVERS = [{"url": "https://192.168.1.20:8765", "description": "An example: the address in the server's window"}]
 
 MODELS = [Error, Hello, Voice, LibrarySize, Health, Partial, Job, SyncMeta, SyncUpload, Narration, AudioGap, TextGap, Correction,
           SyncFile, PositionIn, Place, Position, Positions,
           StoredFile, StoryAudio, StoryFiles, Story, StoryWithPosition, Mark, Shelf, KeptStory, GoneStory, FileSource,
+          NoteItem, DeletedNoteItem, NotesSummary, NotesList, BookNotes, PutBookNotes, DeletedNotes,
+          BookGroupItem, DeletedGroupItem, BookGroups, PutBookGroups,
           Book, Books, GpuShare, RemoveLanguage, AddLanguage, Message, Deleted]
 
 
@@ -370,7 +455,8 @@ def finish(spec: dict, open_paths: tuple[str, ...]) -> dict:
                 responses["401"] = {"description": "The token is missing or wrong (`bad token`).",
                                     "content": {"application/json": {"schema": _ref(Error)}}}
             if "requestBody" in op:
-                responses["413"] = {"description": "The request is too large (`too large`): 4 GB for an audiobook, 64 MB for the rest.",
+                responses["413"] = {"description": "The request is too large (`too large`): 4 GB for an audiobook, 16 MB for a book's notes, "
+                                                   "64 MB for the rest.",
                                     "content": {"application/json": {"schema": _ref(Error)}}}
             # FastAPI lists 422 for every route with a parameter; it happens only for a body that is not JSON
             # or a parameter that is not a number (the token's header, which has a default, never gives it)

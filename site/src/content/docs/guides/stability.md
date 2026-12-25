@@ -19,7 +19,8 @@ write `luccica-sync`; before, it was `raccontami-sync`, and sync files made then
 your app. One that takes only the old tag refuses every new sync file.
 
 There is no version handshake. To use a newer feature, check for the field that brings it, such as `voices`
-in `/v1/health`, not for `version`.
+in `/v1/health`, not for `version`. For features without a field of their own (`libraryCode`, `syncSilent`,
+`notes`, `groups`, `libraryPictures`), check `capabilities` in `/v1/health`.
 
 ## The spec
 

@@ -11,6 +11,8 @@ app can use. It is [open source](https://github.com/alessandrobelli/luccica-serv
 | An audiobook and its words | A [sync file](/luccica-server/guides/sync-file/): when each word is spoken |
 | The words of a text | The text read aloud, and its sync file. Long books come in parts |
 | The word the reader is at | The newest [position](/luccica-server/guides/positions/), on any device |
+| Finished stories (text, sync, audio, cover, code, pictures) | A shared library so other devices fetch the shelf without syncing again |
+| Notes and shelf groups | Merged note by note and group by group across the reader's devices |
 
 ## What your app needs
 

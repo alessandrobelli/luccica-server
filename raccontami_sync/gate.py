@@ -29,7 +29,8 @@ async def _reply(send, status: int, detail: str) -> None:
 
 class Gate:
     """ASGI middleware. [open_paths] need no token; [limits] maps a path to its largest
-    body in bytes, any other path gets [default_limit]."""
+    body in bytes (a path ending in "/" stands for everything under it), any other path
+    gets [default_limit]."""
 
     def __init__(self, app, token: str, open_paths: tuple[str, ...], default_limit: int, limits: dict[str, int]):
         self.app = app
@@ -47,7 +48,10 @@ class Gate:
         if not secrets.compare_digest(headers.get(b"authorization", b""), self.expected):
             await _reply(send, 401, "bad token")
             return
-        limit = self.limits.get(scope["path"], self.default_limit)
+        path = scope["path"]
+        under = next((size for start, size in self.limits.items() if start.endswith("/") and path.startswith(start)),
+                     self.default_limit)
+        limit = self.limits.get(path, under)
         declared = headers.get(b"content-length")
         if declared is not None and (not declared.isdigit() or int(declared) > limit):
             await _reply(send, 413, "too large")

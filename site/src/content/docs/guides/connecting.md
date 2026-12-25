@@ -86,10 +86,11 @@ Every error is JSON with one field, a sentence to show the reader as it is:
 |---|---|
 | `400` | The request does not fit, or the server does not have the language. |
 | `401` | The token is missing or wrong. |
-| `404` | Unknown job, part or file; or no position for the book yet. |
+| `404` | Unknown job, part or file; or no position or notes for the book yet. |
 | `409` | Not now: a job that is not done yet, or a running sync asked to stop. |
-| `413` | Too large: over 4 GB for an audiobook, 64 MB for anything else. |
+| `413` | Too large: over 4 GB for an audiobook, 16 MB for a book's notes, 64 MB for anything else. |
 | `422` | The body is not JSON, or a number in the address is not a number. |
+| `507` | The server's drive is full. |
 
 ## Web pages cannot call it
 

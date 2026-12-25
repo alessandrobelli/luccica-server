@@ -119,6 +119,12 @@
         <div class="row" id="booksAll" style="margin-top:10px" hidden><button id="deleteBooks" class="danger" type="button">Delete all</button></div>
         <details class="more" id="booksMore" open><summary data-t="bookList">The list</summary><div id="books"></div></details>
       </div>
+
+      <h2 id="notesHead" tabindex="-1" hidden data-t="notesHead">Notes</h2>
+      <div class="card" id="notesCard" hidden>
+        <p class="muted small" style="margin-bottom:8px" data-t="notesNote">Notes made in books on your phones, kept here for your other devices.</p>
+        <div id="notes"></div>
+      </div>
     </div>
 
     <h2 data-t="languagesHead">Languages</h2>
@@ -192,6 +198,9 @@ const TEXTS = {
     fPieces: "Pieces of audio", fSent: "Sent", sentFrom: "{0}, from {1}", fLast: "Last worked on", fDisk: "On disk", fError: "Error",
     lang_English: "English", lang_Italian: "Italian",
     books1: "1 book is kept on this computer", booksN: "{0} books are kept on this computer", taking: ", taking {0}.",
+    notesHead: "Notes", notesNote: "Notes made in books on your phones, kept here for your other devices.",
+    note1: "1 note", notesN: "{0} notes", noTitle: "A book without a title",
+    confirmNotes: "Delete the notes of “{0}” from this computer?\n\nA phone that has them keeps them, and may send them here again. Notes that are on no phone are lost.",
     bookList: "The list", narration: "Narration", audiobook: "Audiobook", textOnly: "Text", fromDevice: "from {0}",
     fetchable: "other phones can fetch it",
     confirmBook: "Delete “{0}” from this computer? This frees {1}.\n\nIt stays on a phone that has already downloaded it. A phone that has not has to send it again from the app, and the work is done again.",
@@ -259,6 +268,9 @@ const TEXTS = {
     fPieces: "Pezzi di audio", fSent: "Mandato", sentFrom: "{0}, da {1}", fLast: "Ultimo lavoro", fDisk: "Su disco", fError: "Errore",
     lang_English: "Inglese", lang_Italian: "Italiano",
     books1: "1 libro è conservato su questo computer", booksN: "{0} libri sono conservati su questo computer", taking: ", per {0}.",
+    notesHead: "Note", notesNote: "Le note fatte nei libri sui tuoi telefoni, conservate qui per i tuoi altri dispositivi.",
+    note1: "1 nota", notesN: "{0} note", noTitle: "Un libro senza titolo",
+    confirmNotes: "Eliminare da questo computer le note di “{0}”?\n\nUn telefono che le ha le conserva, e può mandarle di nuovo qui. Le note che non sono su nessun telefono vanno perse.",
     bookList: "L'elenco", narration: "Narrazione", audiobook: "Audiolibro", textOnly: "Testo", fromDevice: "da {0}",
     fetchable: "gli altri telefoni possono scaricarlo",
     confirmBook: "Eliminare “{0}” da questo computer? Si liberano {1}.\n\nResta sul telefono se il telefono l'ha già scaricato. Se non l'ha fatto, va mandato di nuovo dall'app e il lavoro viene rifatto.",
@@ -326,6 +338,9 @@ const TEXTS = {
     fPieces: "Ses parçaları", fSent: "Gönderildi", sentFrom: "{0}, {1} cihazından", fLast: "Son çalışma", fDisk: "Diskte", fError: "Hata",
     lang_English: "İngilizce", lang_Italian: "İtalyanca",
     books1: "Bu bilgisayarda 1 kitap saklanıyor", booksN: "Bu bilgisayarda {0} kitap saklanıyor", taking: "; kapladıkları yer {0}.",
+    notesHead: "Notlar", notesNote: "Telefonlarındaki kitaplarda aldığın notlar, diğer cihazların için burada saklanır.",
+    note1: "1 not", notesN: "{0} not", noTitle: "Adsız bir kitap",
+    confirmNotes: "“{0}” kitabının notları bu bilgisayardan silinsin mi?\n\nNotları olan bir telefon onları saklar ve buraya yeniden gönderebilir. Hiçbir telefonda olmayan notlar kaybolur.",
     bookList: "Liste", narration: "Seslendirme", audiobook: "Sesli kitap", textOnly: "Metin", fromDevice: "{0} cihazından",
     fetchable: "diğer telefonlar indirebilir",
     confirmBook: "“{0}” bu bilgisayardan silinsin mi? {1} yer açılır.\n\nTelefon indirdiyse telefonda kalır. İndirmediyse uygulamadan yeniden gönderilmesi gerekir ve iş yeniden yapılır.",
@@ -702,6 +717,40 @@ async function loadBooks() {
   }
 }
 
+// The notes the phones keep here (GET /v1/notes), by book. Asked when the page opens and after a deletion, not
+// at every refresh: it reads every book's file.
+let notesShown = false;
+
+function noteRow(b) {
+  const row = el("div", null, "done-row"), text = el("div");
+  const name = b.title || t("noTitle");
+  text.append(el("div", name, "state"),
+              el("div", [b.count === 1 ? t("note1") : t("notesN", count(b.count)),
+                         b.lang ? displayName({ code: b.lang, name: b.lang }) : null,
+                         b.updatedAt ? when(b.updatedAt / 1000) : null].filter(Boolean).join(" · "), "muted small"));
+  const button = actionButton(t("delete"), "danger", async () => {
+    if (!confirm(t("confirmNotes", name) + "\n\n" + t("confirmEnd"))) return;
+    try { await api("DELETE", "/v1/notes/" + encodeURIComponent(b.key)); }
+    catch (e) { if (e.status !== 404) throw e; }  // gone already: deleted from the other page meanwhile
+    await loadNotes();
+    ($("notesCard").hidden ? $("workHead") : $("notesHead")).focus();  // the button went with its book
+  });
+  button.setAttribute("aria-label", t("deleteNamed", name));
+  row.append(text, button);
+  return row;
+}
+
+async function loadNotes() {
+  notesShown = true;
+  try {
+    const books = (await api("GET", "/v1/notes")).books.filter(b => b.count);  // only delete marks: nothing to show
+    $("notesHead").hidden = $("notesCard").hidden = books.length === 0;
+    $("notes").replaceChildren(...books.map(noteRow));
+  } catch (e) {
+    notesShown = false;  // the next refresh asks again
+  }
+}
+
 // The share of the graphics card: the button for it pressed, or the number when the setting chose another
 function showShare(share) {
   let known = false;
@@ -738,6 +787,7 @@ async function refresh() {
     const done = jobs.filter(j => j.state === "done");
     const key = JSON.stringify([done.map(j => j.id).sort(), health.library ? [health.library.stories, health.library.bytes] : null]);
     if (key !== booksKey) { booksKey = key; loadBooks(); }
+    if (!notesShown) loadNotes();  // once when the page opens; then after each deletion
     showShare(health.gpuShare ?? 100);
     $("none").hidden = shown.length > 0;
     // for everything at once, as in the icon's menu: worth showing when there is more than one job to press

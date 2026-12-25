@@ -70,7 +70,7 @@ under the code.
 `GET /v1/hello` (no token) → `{"app": "raccontami", "name", "version"}`. The app's "Search local network" uses it.
 `app` keeps the old name for good: every app version searches for it.
 
-`GET /v1/health` → `{"ok", "version", "name", "capabilities": ["libraryCode", "syncSilent"], "gpu", "queue", "languages": ["en","it"], "narration": {"it": "<voice label>", ...}, "voices": {"it": [{"id", "label", "gender"}], ...}, "library": {"version": 1, "stories", "bytes", "freeBytes", "maxFileBytes"}, "freeBytes", "gpuShare", "latestUrl", "updatesBySelf", "reportUrl"}`.
+`GET /v1/health` → `{"ok", "version", "name", "capabilities": ["libraryCode", "syncSilent", "notes", "groups", "libraryPictures"], "gpu", "queue", "languages": ["en","it"], "narration": {"it": "<voice label>", ...}, "voices": {"it": [{"id", "label", "gender"}], ...}, "library": {"version": 1, "stories", "bytes", "freeBytes", "maxFileBytes"}, "freeBytes", "gpuShare", "latestUrl", "updatesBySelf", "reportUrl"}`.
 The app's "Test and save" shows `name`, `gpu` and `queue`.
 
 - `capabilities`: what the server can do that no other field shows. Ignore names you do not know. Absent: an older
@@ -79,6 +79,10 @@ The app's "Test and save" shows `name`, `gpu` and `queue`.
     server keeps a library: that is `library`. Without it a manifest with `code` is `400`.
   - `syncSilent`: a sync takes `silent` (see Sync an audiobook). Without it the field is ignored, and those words are
     looked for in the audio like any other.
+  - `notes`: the server keeps the notes made in books (see Notes). Without it the `/v1/notes` routes are `404`.
+  - `groups`: it keeps the groups on the shelf (see Book groups). Without it `/v1/groups` is `404`.
+  - `libraryPictures`: a story in the library may have a `pictures` file (see Library). Without it a manifest with
+    `pictures` is `400`.
 - `languages`: those the server syncs: `RACCONTAMI_LANGUAGES` (English and Italian when not set) plus any
   `RACCONTAMI_ALIGN_MODEL_<XX>`.
 - `narration`: the voice of each language whose voice model is installed.
@@ -237,14 +241,29 @@ characters). Files are named by the SHA-256 of their bytes (64 lowercase hex cha
            "sync":  {"sha256": "...", "bytes": 698211},
            "audio": {"sha256": "...", "bytes": 412000000, "name": "audio.mp3"},
            "cover": {"sha256": "...", "bytes": 84512},
-           "code":  {"sha256": "...", "bytes": 5120}}}
+           "code":  {"sha256": "...", "bytes": 5120},
+           "pictures": {"sha256": "...", "bytes": 3145728}}}
 ```
 
-`text` is required; `sync` and `audio` too, except for the kind `text`, which has neither; `cover` and
-`code` are optional. `code` (servers with `libraryCode`) is the book's blocks of code: a JSON object in UTF-8, at most
+`text` is required; `sync` and `audio` too, except for the kind `text`, which has neither; `cover`,
+`code` and `pictures` are optional. `code` (servers with `libraryCode`) is the book's blocks of code: a JSON object in UTF-8, at most
 10 MB (10,485,760 bytes). The server checks that and nothing more of it, when the manifest names it: `400` when it
 does not fit. An app that does not know `code` leaves it out when it sends a change of the story, and the server then
-deletes it like any file only the old manifest had.
+deletes it like any file only the old manifest had. The same goes for `pictures`.
+
+`pictures` (servers with `libraryPictures`) is the book's pictures: a ZIP archive, at most 200 MB (209,715,200 bytes),
+of flat files, stored or deflated, with a `pictures.json`:
+
+```json
+{"version": 1, "textKey": "<the story's textKey>", "pictures": [{"file": "p1.png", "after": 41, "aspect": 1.5}]}
+```
+
+`version` is 1 or more, `textKey` the first 32 characters of the hash of the story's `text`, and every entry of
+`pictures` has a `file` that is in the archive; its other fields are the app's. At most 2,000 files beside
+`pictures.json`, 300 MB unpacked, and `pictures.json` at most 10 MB. A name holds no `/`, `\`, `:` or `..` and is
+used once; links, passwords and other compressions are refused. The server looks into the archive when a manifest
+names one the story did not have, or when the story's text changes: `400` when it does not fit, `409` with `missing: ["pictures"]` when its bytes are no
+longer those of its hash.
 `deviceName`, `createdAt` and `durationMs` are optional. The server sets `textKey` itself, from the hash of the text.
 Other fields are kept and given back, so the app can add its own (at most 1 MB in all, counted as the server keeps it,
 with `textKey`; nested at most 20 levels deep: more is `400`).
@@ -291,6 +310,65 @@ manifest again only when it has not changed since, and take over the manifest in
 
 A mark: `{"id", "at", "where", "device", "deviceName", "title"}`.
 
+## Notes
+
+The notes a reader makes in a book, so their other devices have them. A server has it when `capabilities` holds
+`notes`. A book is named by the same key as its reading position (16 to 64 hex characters).
+
+```json
+{"key": "<key>", "title": "Il barone rampante", "lang": "it", "updatedAt": 1795600000000,
+ "notes": [{"id": "k3J9_x", "first": 120, "last": 131, "quote": "...", "chapter": "Capitolo 1", "color": "green",
+            "note": "...", "createdAt": 1795500000000, "editedAt": 1795600000000}],
+ "deleted": [{"id": "p0Qa", "at": 1795550000000}]}
+```
+
+A note: `id` is 1 to 64 letters, digits, `_` or `-`, made by the device; `first` and `last` are tokens, `-1` when the
+place was lost; `color` is `green`, `blue`, `pink` or `orange`; `quote` and `note` are at most 20,000 characters,
+`chapter` at most 300; `chapter` and `note` may be left out (empty), and `editedAt` (then `createdAt`). Times are
+milliseconds since 1970. A mark in `deleted` has `at` above 0 and no text. Other fields are not kept.
+
+- `GET /v1/notes` → `{"books": [{"key", "title", "lang", "count", "updatedAt"}, ...]}`, the last changed first. `count`
+  is the number of notes; a book whose notes were all deleted stays with `0` while its marks are kept.
+- `GET /v1/notes/<key>` → the book, as above. `404` when the server has nothing for it.
+- `PUT /v1/notes/<key>` with `{"title", "lang", "notes": [...], "deleted": [...]}` (`title` and `lang` optional) → the
+  book after merging: replace the device's copy with it. `400`: it does not fit, or the book would have more than
+  10,000 notes, 20,000 marks or 16 MB. `413`: a body over 16 MB. `507`: the drive is full.
+- `DELETE /v1/notes/<key>` → `{"deleted": "<key>"}`, for the server's page: the notes and the marks go, so a device
+  that has the notes and sends them again brings them back. `404` when there is nothing.
+
+**Merging is note by note.**
+
+- A note that is missing from a `PUT` is not deleted: only a mark deletes.
+- Of two versions of a note the one with the later `editedAt` is kept, then the later `createdAt`.
+- A mark at or after the note's latest time (the later of `editedAt` and `createdAt`) deletes it. A note changed
+  after the mark comes back, and the mark goes (an undo).
+- A time ahead of the server's clock is kept as the server's time.
+- An empty `title` or `lang` does not replace the one kept.
+- `updatedAt` is the newest time among the notes and marks, `0` when there are neither.
+
+## Book groups
+
+The groups on the shelf. A server has it when `capabilities` holds `groups`.
+
+```json
+{"updatedAt": 1795600000000,
+ "groups": [{"id": "g1", "name": "Saga", "bookIds": ["3fa94c0b12de", "0b12de3fa94c"],
+             "createdAt": 1795500000000, "updatedAt": 1795600000000}],
+ "deleted": [{"id": "g0", "at": 1795550000000}]}
+```
+
+`id` as a note's; `name` at most 200 characters; `bookIds` 2 to 500 ids, each once and at most 64 characters;
+`updatedAt` may be left out (then `createdAt`).
+
+- `GET /v1/groups` → the above; `{"updatedAt": 0, "groups": [], "deleted": []}` before the first one.
+- `PUT /v1/groups` with `{"groups": [...], "deleted": [...]}` → the result of merging. `400`: it does not fit, or
+  there would be more than 500 groups or 2,000 marks. `507`: the drive is full.
+
+Merged group by group, with marks and times as for notes, by `updatedAt`, then `createdAt`. A book stays in one group:
+of the groups that hold it the one changed last keeps it (then the one created last, then the lower `id`), and a group
+left with fewer than two books is removed, without a mark. The server never removes a book id because its library
+does not have that story.
+
 ## Phone models
 
 `GET /v1/models` → file names; `GET /v1/models/{name}` → the file (`<model>.int8.onnx`, `<model>.vocab.json`, made
@@ -301,7 +379,8 @@ SHA-256 against the published one either way.
 
 The app does not need these.
 
-`GET /` → the page (no token: it asks for the token itself).
+`GET /` → the page (no token: it asks for the token itself). It lists the books with notes (`GET /v1/notes`) and
+deletes them (`DELETE /v1/notes/<key>`).
 
 `GET /v1/jobs` → every job, with the raw `error`, plus `about` (what it is, in words), `holding` (a hold was asked
 for and the voice is stopping), `can`: `{"hold": bool, "continue": bool, "delete": bool}`, and `details`: `title`,

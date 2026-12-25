@@ -212,7 +212,7 @@ class RoutesTest(unittest.TestCase):
         cls.before = hashlib.sha256(b"sound" * 100 + b'{"lang": "en", "tokens": ["Once", "upon", "x=1", "y=2", "time"]}').hexdigest()[:20]
 
     def test_health_says_what_the_server_can_do(self):
-        self.assertEqual(["libraryCode", "syncSilent"], self.out["health"]["capabilities"])
+        self.assertEqual(["libraryCode", "syncSilent", "notes", "groups", "libraryPictures"], self.out["health"]["capabilities"])
 
     def test_a_sync_without_silent_words_has_the_id_it_had(self):
         for name in self.SYNCS:  # a retext with the very words is the first job itself

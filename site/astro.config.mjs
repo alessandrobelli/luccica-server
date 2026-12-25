@@ -11,7 +11,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'Lùccica server',
-      description: 'Build an app for the Lùccica server: sync audiobooks to their text, narrate texts, share reading positions.',
+      description: 'Build an app for the Lùccica server: sync audiobooks to their text, narrate texts, keep stories, reading positions, notes and shelf groups across devices.',
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/alessandrobelli/luccica-server' }],
       editLink: { baseUrl: 'https://github.com/alessandrobelli/luccica-server/edit/main/site/' },
       plugins: [

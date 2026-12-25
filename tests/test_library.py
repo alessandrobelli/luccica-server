@@ -2,10 +2,14 @@
 
 import errno
 import hashlib
+import io
 import json
 import os
+import struct
 import tempfile
 import unittest
+import warnings
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -443,6 +447,153 @@ class CodeTest(LibraryCase):
         self.add_code()
         self.library.cleanup(WEEK, now=10 ** 12)
         self.assertTrue(self.stored(CODE).exists())
+
+
+def pictures_zip(listed=None, images=("p1.png",), extra=(), key=None, compression=zipfile.ZIP_DEFLATED) -> bytes:
+    """A pictures archive for TEXT: its images, its pictures.json ([listed] replaces that file's bytes) and [extra]
+    (name, bytes) entries."""
+    if listed is None:
+        listed = json.dumps({"version": 1, "textKey": sha(TEXT)[:32] if key is None else key,
+                             "pictures": [{"file": name, "after": 3, "aspect": 1.5} for name in images]}).encode()
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", compression) as z, warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # "Duplicate name", which one test is about
+        for name in images:
+            z.writestr(name, b"\x89PNG picture " + name.encode())
+        if listed != b"":
+            z.writestr("pictures.json", listed)
+        for name, content in extra:
+            z.writestr(name, content)
+    return out.getvalue()
+
+
+def said_size(content: bytes, name: str, size: int) -> bytes:
+    """[content] with another unpacked size written for [name] in the list of files at the archive's end."""
+    at = content.rindex(name.encode()) - 46  # its record in that list: the name comes 46 bytes in
+    return content[:at + 24] + struct.pack("<I", size) + content[at + 28:]
+
+
+class PicturesTest(LibraryCase):
+    """The pictures of a book: a ZIP archive, looked into when a manifest first names it."""
+
+    def with_pictures(self, content: bytes, at: int = 1000) -> dict:
+        return manifest(at, files={**manifest()["files"], "pictures": entry(content)})
+
+    def send(self, content: bytes, at: int = 1000) -> dict:
+        self.give(TEXT, SYNC, AUDIO, content)
+        return self.library.put(STORY, self.with_pictures(content, at))
+
+    def status_of(self, content: bytes) -> int:
+        self.give(TEXT, SYNC, AUDIO, content)
+        return self.refused(self.library.put, STORY, self.with_pictures(content)).status
+
+    def test_a_story_with_pictures_is_kept(self):
+        self.assertEqual("yours", self.send(pictures_zip())["kept"])
+
+    def test_pictures_that_are_only_stored_are_kept(self):
+        self.assertEqual("yours", self.send(pictures_zip(compression=zipfile.ZIP_STORED))["kept"])
+
+    def test_an_archive_that_does_not_fit_is_400(self):
+        link = zipfile.ZipInfo("link.png")
+        link.external_attr = 0o120777 << 16
+        good = pictures_zip()
+        listed = {"version": 1, "textKey": sha(TEXT)[:32], "pictures": []}
+        bad = {
+            "not a ZIP": b"pictures",
+            "empty": b"",
+            "cut short": good[:-10],
+            "damaged inside": good.replace(b"PNG", b"GNP") if b"PNG" in good else
+                              pictures_zip(compression=zipfile.ZIP_STORED).replace(b"PNG", b"GNP"),
+            "no pictures.json": pictures_zip(listed=b""),
+            "pictures.json that is not JSON": pictures_zip(listed=b"{"),
+            "pictures.json that is a list": pictures_zip(listed=b"[]"),
+            "NaN": pictures_zip(listed=b'{"version": NaN}'),
+            "Infinity": pictures_zip(listed=json.dumps(listed)[:-1].encode() + b', "a": Infinity}'),
+            "not UTF-8": pictures_zip(listed=b'{"a": "\xff"}'),
+            "no version": pictures_zip(listed=json.dumps({**listed, "version": 0}).encode()),
+            "another text": pictures_zip(key="0" * 32),
+            "pictures that are no list": pictures_zip(listed=json.dumps({**listed, "pictures": {}}).encode()),
+            "a picture without a file": pictures_zip(listed=json.dumps({**listed, "pictures": [{}]}).encode()),
+            "a file that is not there": pictures_zip(listed=json.dumps({**listed, "pictures": [{"file": "no.png"}]}).encode()),
+            "the list as a picture": pictures_zip(listed=json.dumps({**listed, "pictures": [{"file": "pictures.json"}]}).encode()),
+            "a path up": pictures_zip(extra=[("../evil.png", b"x")]),
+            "a folder": pictures_zip(extra=[("sub/img.png", b"x")]),
+            "a path from the root": pictures_zip(extra=[("/evil.png", b"x")]),
+            "a backslash": pictures_zip(extra=[("sub_img.png", b"x")]).replace(b"sub_img.png", b"sub\\img.png"),
+            "a drive": pictures_zip(extra=[("C:evil.png", b"x")]),
+            "a zero byte": pictures_zip(extra=[("evil_.png", b"x")]).replace(b"evil_.png", b"evil\0.png"),
+            "no name": pictures_zip(extra=[("", b"x")]),
+            "the same name twice": pictures_zip(extra=[("p1.png", b"x")]),
+            "a link": pictures_zip(extra=[(link, b"target")]),
+            "another compression": pictures_zip(compression=zipfile.ZIP_BZIP2),
+            "larger than it says": said_size(pictures_zip(extra=[("big.png", b"x" * 5000)]), "big.png", 10),
+            "smaller than it says": said_size(pictures_zip(extra=[("big.png", b"x" * 5000)]), "big.png", 9000),
+        }
+        self.give(TEXT, SYNC, AUDIO, *bad.values())
+        for why, content in bad.items():
+            with self.subTest(why):
+                e = self.refused(self.library.put, STORY, self.with_pictures(content))
+                self.assertEqual((400, True), (e.status, "pictures archive is invalid" in str(e)))
+
+    def test_too_many_files_are_400(self):
+        with mock.patch.object(library, "MAX_PICTURES_COUNT", 1):
+            self.assertEqual(400, self.status_of(pictures_zip(images=("p1.png", "p2.png"))))
+
+    def test_as_many_pictures_as_allowed_are_kept(self):
+        with mock.patch.object(library, "MAX_PICTURES_COUNT", 2):
+            self.assertEqual("yours", self.send(pictures_zip(images=("p1.png", "p2.png")))["kept"])
+
+    def test_too_much_unpacked_is_400(self):
+        with mock.patch.object(library, "MAX_PICTURES_UNCOMPRESSED", 1000):
+            self.assertEqual(400, self.status_of(pictures_zip(extra=[("big.png", b"x" * 1001)])))
+
+    def test_a_pictures_json_that_is_too_large_is_400(self):
+        with mock.patch.object(library, "MAX_PICTURES_JSON", 10):
+            self.assertEqual(400, self.status_of(pictures_zip()))
+
+    def test_an_archive_over_the_largest_size_is_400_before_it_is_sent(self):
+        story = self.with_pictures(pictures_zip())
+        story["files"]["pictures"]["bytes"] = library.MAX_PICTURES + 1
+        self.assertEqual(400, self.refused(self.library.put, STORY, story).status)
+
+    def test_an_archive_damaged_on_the_drive_is_asked_for_again(self):
+        content = pictures_zip()
+        self.give(TEXT, SYNC, AUDIO, content)
+        self.damage(content, b"\x00" * len(content))
+        e = self.refused(self.library.put, STORY, self.with_pictures(content))
+        self.assertEqual((409, ["pictures"]), (e.status, e.extra["missing"]))
+
+    def test_a_change_without_the_pictures_deletes_them(self):
+        content = pictures_zip()
+        self.send(content)
+        self.library.put(STORY, manifest(2000))
+        self.assertFalse(self.stored(content).exists())
+
+    def test_pictures_the_story_already_has_are_not_looked_into_again(self):
+        content = pictures_zip()
+        self.send(content)
+        with mock.patch.object(Library, "_check_pictures") as check:
+            self.library.put(STORY, self.with_pictures(content, 2000))
+        check.assert_not_called()
+
+    def test_changing_text_rechecks_unchanged_pictures_archive(self):
+        content = pictures_zip()
+        self.send(content)
+        other_text = b"Different words for the story."
+        self.give(other_text)
+        e = self.refused(
+            self.library.put,
+            STORY,
+            manifest(2000, files={**manifest()["files"], "text": entry(other_text), "pictures": entry(content)}),
+        )
+        self.assertEqual((400, True), (e.status, "pictures archive is invalid" in str(e)))
+        self.assertEqual(1000, self.library.get(STORY)["updatedAt"])
+
+    def test_an_archive_that_does_not_fit_changes_nothing(self):
+        self.send(pictures_zip())
+        self.give(b"[]")
+        self.refused(self.library.put, STORY, self.with_pictures(b"[]", 2000))
+        self.assertEqual(1000, self.library.get(STORY)["updatedAt"])
 
 
 class ClockTest(LibraryCase):

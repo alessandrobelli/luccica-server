@@ -14,14 +14,18 @@ allows it. That is safe because neither is ever written again in place. The cont
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
 import re
 import secrets
 import shutil
+import stat
 import threading
 import time
+import zipfile
+import zlib
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -32,9 +36,14 @@ MAX_MANIFEST = 1024 ** 2
 MAX_DEPTH = 20
 MAX_TITLE = 300
 MAX_CODE = 10 * 1024 ** 2  # the code blocks of a book: read whole, to see that it is JSON
+MAX_PICTURES = 200 * 1024 ** 2  # a book's pictures, as one ZIP archive
+MAX_PICTURES_JSON = 10 * 1024 ** 2  # the list inside it
+MAX_PICTURES_UNCOMPRESSED = 300 * 1024 ** 2
+MAX_PICTURES_COUNT = 2000  # image files, beside the list
+PICTURES_JSON = "pictures.json"
 MAX_NAME = 60
 KINDS = ("audiobook", "narration", "text")
-FILES = ("text", "sync", "audio", "cover", "code")
+FILES = ("text", "sync", "audio", "cover", "code", "pictures")
 PLACES = ("everywhere", "server")
 _ID = re.compile(r"[0-9a-f]{8,32}")
 _SHA = re.compile(r"[0-9a-f]{64}")
@@ -165,6 +174,12 @@ class Library:
             code = story["files"].get("code")
             if code and code["sha256"] != (known["files"].get("code", {}).get("sha256") if known else None):
                 self._check_code(story_id, code["sha256"])
+            pictures = story["files"].get("pictures")
+            if pictures and (
+                pictures["sha256"] != (known["files"].get("pictures", {}).get("sha256") if known else None)
+                or (known is not None and known["textKey"] != story["textKey"])
+            ):
+                self._check_pictures(story_id, pictures["sha256"], story["textKey"])
             if known == story:  # its answer was lost on the way
                 return {"kept": "yours", "story": known}
             with _disk():
@@ -241,8 +256,19 @@ class Library:
             content = self._path(story_id, sha256).read_bytes()
         if hashlib.sha256(content).hexdigest() != sha256:
             raise _not_here(["code"])
-        if not _json_object(content):
+        if _json_object(content) is None:
             raise _does_not_fit("the code file is not a JSON object")
+
+    def _check_pictures(self, story_id: str, sha256: str, text_key: str) -> None:
+        """A story's pictures are a ZIP archive with flat files and a pictures.json that lists them, made for this
+        text. Another phone unpacks it, so nothing in it may name a place outside its folder, or unpack without end.
+        As with the code, bytes with another hash were damaged on the drive and are asked for again."""
+        path = self._path(story_id, sha256)
+        with _disk():
+            if _hash(path) != sha256:
+                raise _not_here(["pictures"])
+            if fault := _pictures_fault(path, text_key):
+                raise _does_not_fit(f"the pictures archive is invalid: {fault}")
 
     def _path(self, story_id: str, sha256: str) -> Path:
         # both become part of a path: nothing but their own pattern gets through
@@ -282,14 +308,83 @@ def _too_deep(value, limit: int) -> bool:
     return False
 
 
-def _json_object(content: bytes) -> bool:
+def _pictures_fault(path: Path, text_key: str) -> str | None:
+    """Why the file at [path] is not a book's pictures, in words; None when it is."""
+    unreadable = "it is not a ZIP file that can be read"
+    try:
+        with zipfile.ZipFile(path) as archive:
+            return _archive_fault(archive, text_key)
+    except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, ValueError):  # RuntimeError: a password, among others
+        return unreadable
+    except OSError as e:
+        if e.errno != errno.EINVAL:  # EINVAL: the archive points to a place before its own start
+            raise
+        return unreadable
+
+
+def _archive_fault(archive: zipfile.ZipFile, text_key: str) -> str | None:
+    entries = archive.infolist()
+    if len(entries) > MAX_PICTURES_COUNT + 1:
+        return "it has too many files"
+    names: set[str] = set()
+    for entry in entries:
+        name = entry.filename
+        # orig_filename: Python cuts a name at a zero byte and, on Windows, turns "\\" into "/"
+        if name != entry.orig_filename or name in ("", ".") or ".." in name or any(c in name for c in "/\\:\0"):
+            return "a file has a name that is not allowed"
+        if name in names:
+            return "two files have the same name"
+        if stat.S_ISLNK(entry.external_attr >> 16):
+            return "it holds a link"
+        if entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):  # others unpack without a limit
+            return "a file is packed in a way that is not allowed"
+        names.add(name)
+    if sum(entry.file_size for entry in entries) > MAX_PICTURES_UNCOMPRESSED:
+        return "it is too large unpacked"
+    if PICTURES_JSON not in names:
+        return "it has no pictures.json"
+    if archive.getinfo(PICTURES_JSON).file_size > MAX_PICTURES_JSON:
+        return "its pictures.json is too large"
+
+    listed = b""
+    for entry in entries:  # every file is unpacked, to see that its size and checksum are the ones it says
+        said, entry.file_size = entry.file_size, entry.file_size + 1  # one byte more shows a size that is too small
+        read, pieces = 0, []
+        with archive.open(entry) as f:
+            while piece := f.read(1 << 20):
+                read += len(piece)
+                if entry.filename == PICTURES_JSON:
+                    pieces.append(piece)
+        if read != said:
+            return "a file is not of the size it says"
+        if entry.filename == PICTURES_JSON:
+            listed = b"".join(pieces)
+
+    found = _json_object(listed)
+    if found is None:
+        return "its pictures.json is not a JSON object"
+    if not _count(found.get("version")) or found["version"] < 1:
+        return "its pictures.json has no version"
+    if found.get("textKey") != text_key:
+        return "it was made for another text"
+    pictures = found.get("pictures")
+    if not isinstance(pictures, list) or not all(
+            isinstance(p, dict) and isinstance(p.get("file"), str) and p["file"] in names and p["file"] != PICTURES_JSON
+            for p in pictures):
+        return "it lists a picture that it does not hold"
+    return None
+
+
+def _json_object(content: bytes) -> dict | None:
+    """[content] read as a JSON object in UTF-8, or None when it is not one."""
     def no_number(name: str):
         raise ValueError(name)  # NaN and Infinity: Python reads them, JSON does not have them
 
     try:
-        return isinstance(json.loads(content.decode("utf-8"), parse_constant=no_number), dict)
+        value = json.loads(content.decode("utf-8"), parse_constant=no_number)
     except (ValueError, RecursionError):  # not UTF-8, not JSON, or nested too deep to read
-        return False
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def _unlink(path: Path) -> bool:
@@ -370,6 +465,8 @@ def _checked(story_id: str, body) -> dict:
         raise _does_not_fit("the name of the audio file")
     if "code" in files and files["code"]["bytes"] > MAX_CODE:
         raise _does_not_fit("the code file is too large")
+    if "pictures" in files and files["pictures"]["bytes"] > MAX_PICTURES:
+        raise _does_not_fit("the pictures archive is too large")
     story = {k: v for k, v in body.items() if k != "position"}  # the server adds it to its answers
     story["textKey"] = files["text"]["sha256"][:32]  # how the app makes the key of a reading position
     if len(json.dumps(story, ensure_ascii=False).encode("utf-8")) > MAX_MANIFEST:  # as kept: it is read again at the next start
