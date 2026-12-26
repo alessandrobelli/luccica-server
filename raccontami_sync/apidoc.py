@@ -61,6 +61,8 @@ class Voice(_Doc):
     default: bool = Field(False, description="The one voice that reads the language when a narration names none.")
     builtin: bool = Field(False, description="It comes with the server.")
     custom: bool = Field(False, description="It was designed with `POST /v1/voices/design`, and can be deleted.")
+    rev: Optional[str] = Field(None, description="Eight characters that change when the voice's clip does: a sample kept under "
+                                                 "another `rev` is out of date. Empty when the clip cannot be read.")
 
 
 class LanguageVoices(_Doc):

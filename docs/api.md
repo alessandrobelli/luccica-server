@@ -185,7 +185,7 @@ language it speaks; a language read by Qwen3-TTS has one voice and nothing to ch
 
 ```json
 {"id": "warm-female", "label": "Warm Alto (Female)", "gender": "f", "depth": 0.8, "style": 0.25, "pace": 0.4,
- "default": false, "builtin": true, "custom": false}
+ "default": false, "builtin": true, "custom": false, "rev": "4386f548"}
 ```
 
 - `gender`: `m`, `f`, or `null` when nobody said (a clip the user put in the data folder).
@@ -196,6 +196,8 @@ language it speaks; a language read by Qwen3-TTS has one voice and nothing to ch
   - `pace`: 0 unhurried, 0.5 steady, 1 brisk.
 - `default`: the one voice that reads the language when a narration names none.
 - `builtin`: it comes with the server. `custom`: it was designed here, and can be deleted.
+- `rev`: eight characters (`0-9a-f`) that change when the voice's clip does. Keep a downloaded sample together with its
+  `rev`, and fetch it again when the `rev` is another one. `""`: the clip cannot be read. Missing on older servers.
 
 The order in `/v1/voices` is: the default, the built-in voices, the designed ones, the language's own clips. `/v1/health`
 has the same order with the default moved to the end. The built-in ones are
@@ -208,9 +210,9 @@ the user's `voices.json` gives a language.
 - `GET /v1/voices/{id}/sample[?lang=it]` → `audio/mp4` (AAC, 48 kHz mono), about ten seconds. `lang` says which voice is
   meant when two languages have one with the same id. `404`: no such voice. `500`: it could not be made.
 - `POST /v1/voices/design` with `{"lang", "gender", "depth", "style", "pace", "label"?, "seed"?}` → the new voice. The
-  answer comes when the voice is made: about half a minute on a fast graphics card, at most 5 minutes, so wait that long
-  for it. `lang` is the language of the sample it reads; every language gets the voice. `label` (at most 80 characters) is
-  made from the other fields when left out. `400`: a field does not fit, or the language has one voice only. `409`: VoxCPM2
+  answer comes when the voice is made: one to three minutes on a fast graphics card (a take with a hiss is made again),
+  at most 5 minutes, so wait that long for it. `lang` is the language of the sample it reads; every language gets the
+  voice. `label` (at most 80 characters) is made from the other fields when left out. `400`: a field does not fit, or the language has one voice only. `409`: VoxCPM2
   is not installed, a job is running, or another voice is being designed. `500`: it could not be made.
 - `PUT /v1/voices/default` with `{"lang", "voice"}` → `{"lang", "default", "label"}`: the voice of the narrations that name
   none, for every phone. `voice` `""` goes back to the built-in one. `400`: the language has nothing to choose, or not this

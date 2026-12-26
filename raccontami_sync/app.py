@@ -888,7 +888,7 @@ def create_narration(body: dict = Body(...)):
 # ---- the voices a text can be read with (voices.py): listed, heard, designed, chosen
 
 _designing = threading.Lock()  # one voice at a time: it takes the graphics card
-DESIGN_SECONDS = 5 * 60  # one that takes longer is stuck: it is about half a minute on a fast card
+DESIGN_SECONDS = 5 * 60  # one that takes longer is stuck: a fast card needs up to three minutes, when no take is clean
 NO_SUCH_VOICE = "The server does not have this voice."
 
 
@@ -975,8 +975,8 @@ def _design_fields(body: dict) -> tuple[str, dict, str, int]:
           responses=apidoc.answers(apidoc.Voice, {400: "The body does not fit, or the language has no voices to design",
                                                   409: "Not now: see the detail", 500: "The voice could not be made"}))
 def design_voice(body: dict = Body(...)):
-    """Makes a voice from a gender and three sliders, and answers when it is there: half a minute to a few
-    minutes, by the graphics card. It can then read every language that has voices to choose from."""
+    """Makes a voice from a gender and three sliders, and answers when it is there: one to a few minutes, by
+    the graphics card. It can then read every language that has voices to choose from."""
     lang = body.get("lang")
     _design_language(lang)
     gender, traits, label, seed = _design_fields(body)
@@ -1012,14 +1012,18 @@ def _run_design(lang: str, clip: Path, description: str, seed: int) -> None:
     try:
         done = subprocess.run([narrate._voice_python("voxcpm2"), str(paths.REPO / "tools" / "design_voice.py"), lang, str(clip),
                                "--description", description, "--seed", str(seed)],
-                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                               encoding="utf-8", errors="replace", timeout=DESIGN_SECONDS, env=narrate.worker_environ("voxcpm2"),
                               creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
                               | getattr(subprocess, "CREATE_NO_WINDOW", 0))
         why = None if done.returncode == 0 and clip.is_file() else (done.stderr.strip().splitlines() or ["no clip was written"])[-1]
     except (OSError, subprocess.SubprocessError) as e:
         why = f"{type(e).__name__}: {e}"
-    if why is not None:
+    if why is None:
+        for line in done.stdout.splitlines():
+            if line.startswith("take "):  # how clean each one was
+                log(f"  {line}")
+    else:
         clip.unlink(missing_ok=True)
         log(f"the voice could not be designed: {why}")
         raise HTTPException(status_code=500, detail="The voice could not be made. Try again; the server's log says why.")

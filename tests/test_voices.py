@@ -2,6 +2,8 @@
 
 import importlib.util
 import json
+import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -39,6 +41,9 @@ class DescribeTest(unittest.TestCase):
     def test_a_womans_voice_is_never_asked_to_be_deep(self):
         said = " ".join(self.every("f"))
         self.assertEqual([], [w for w in ("deep", "bass", "baritone", "low-pitched") if w in said])
+
+    def test_every_voice_is_asked_to_be_clean(self):
+        self.assertEqual([], [d for d in self.every("m") + self.every("f") if "clean studio recording" not in d])
 
     def test_each_slider_has_three_steps(self):
         self.assertEqual(27, len(set(self.every("m"))))
@@ -147,8 +152,10 @@ class CatalogTest(Shelf):
 
     def test_a_clip_from_before_keeps_its_name_and_has_no_sliders(self):
         self.clip(self.data / "voices" / "it" / "nonna.wav", {"label": "Nonna", "gender": "f"})
+        nonna = voices.public(voices.by_id(self.data, "it")["nonna"])
+        del nonna["rev"]
         self.assertEqual({"id": "nonna", "label": "Nonna", "gender": "f", "depth": None, "style": None, "pace": None,
-                          "default": False, "builtin": False, "custom": False}, voices.public(voices.by_id(self.data, "it")["nonna"]))
+                          "default": False, "builtin": False, "custom": False}, nonna)
 
     def test_a_clip_with_a_name_of_any_kind_is_still_a_voice(self):
         self.clip(self.data / "voices" / "it" / "La Nonna.wav")
@@ -179,6 +186,26 @@ class CatalogTest(Shelf):
 
     def test_the_voices_of_all_languages_have_no_default(self):
         self.assertFalse(any(v["default"] for v in voices.by_id(self.data).values()))
+
+
+class RevTest(Shelf):
+    def rev(self):
+        return voices.by_id(self.data, "en")["deep-male"]["rev"]
+
+    def test_it_changes_with_the_clip_also_at_the_same_length(self):
+        clip, before = self.repo / "presets" / "deep-male.wav", self.rev()
+        written = clip.stat().st_mtime_ns
+        clip.write_bytes(b"FFIR")
+        os.utime(clip, ns=(written + 10 ** 9, written + 10 ** 9))  # two writes in a row can get the same time
+        self.assertNotEqual(before, self.rev())
+
+    def test_the_clip_is_read_once(self):
+        self.rev()
+        with mock.patch.object(Path, "read_bytes", side_effect=AssertionError("read again")):
+            self.assertRegex(self.rev(), "^[0-9a-f]{8}$")
+
+    def test_a_clip_that_is_not_there_has_none(self):
+        self.assertEqual("", voices.rev(self.data / "gone.wav"))
 
 
 class DefaultTest(Shelf):
@@ -441,9 +468,15 @@ class RoutesTest(unittest.TestCase):
     def test_health_says_voices_can_be_chosen(self):
         self.assertIn("voiceChoice", self.out["health"]["capabilities"])
 
+    def test_every_voice_has_a_rev(self):
+        listed = [v for lang in self.out["list"][1]["languages"].values() for v in lang["voices"]]
+        told = [v for known in self.out["health"]["voices"].values() for v in known] + listed + [self.out["designed"][1]]
+        self.assertEqual([], [v for v in told if not re.fullmatch("[0-9a-f]{8}", v["rev"])])
+
     def test_health_has_every_field_of_a_voice(self):
         self.assertEqual({"id": "bbc-male", "label": "BBC Documentary (Male)", "gender": "m", "depth": 0.65, "style": 1.0, "pace": 0.55,
-                          "default": True, "builtin": True, "custom": False}, self.out["health"]["voices"]["en"][-1])
+                          "default": True, "builtin": True, "custom": False, "rev": voices.rev(paths.VOICES / "voxcpm2_en_ref.wav")},
+                         self.out["health"]["voices"]["en"][-1])
 
     def test_no_path_of_the_server_is_told(self):
         self.assertNotIn(".wav", json.dumps([self.out["health"], self.out["list"], self.out["designed"]]))
@@ -480,6 +513,7 @@ class RoutesTest(unittest.TestCase):
     def test_a_designed_voice_is_answered_as_a_voice(self):
         status, voice = self.out["designed"][0], dict(self.out["designed"][1])
         self.assertRegex(voice.pop("id"), r"^custom-zia-rosa-[0-9a-f]{6}$")
+        del voice["rev"]
         self.assertEqual((200, {"label": "Zia Rosa", "gender": "f", "depth": 1.0, "style": 0.0, "pace": 0.5, "default": False,
                                 "builtin": False, "custom": True}), (status, voice))
 
@@ -598,6 +632,67 @@ class RoutesTest(unittest.TestCase):
         walk(self.out)
         self.assertGreater(len(said), 20)
         self.assertEqual([], [(m, s) for s in said for m in APP_UNREACHABLE_MARKS if m in s])
+
+
+@unittest.skipIf(importlib.util.find_spec("numpy") is None, "needs numpy")
+class DesignTest(unittest.TestCase):
+    """Which take tools/design_voice.py keeps, with a voice model that answers what it is told."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("design_voice", REPO / "tools" / "design_voice.py")
+        cls.tool = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(os.environ):  # it sets where the models are
+            spec.loader.exec_module(cls.tool)
+
+    def take(self, noise_db, seconds=10.0):
+        """A tone as loud as speech is next to its peaks, a pause every second, and noise of that loudness all through."""
+        import numpy as np
+
+        rate = self.tool.RATE
+        t = np.arange(int(seconds * rate)) / rate
+        tone = np.where(t % 1 < 0.7, 0.07 * np.sin(2 * np.pi * 150 * t), 0)
+        tone[::rate] = 0.3
+        return (tone + np.random.default_rng(1).normal(0, 10 ** (noise_db / 20), len(t))).astype(np.float32)
+
+    def design(self, *takes, seed=7, **more):
+        model = mock.Mock()
+        model.tts_model.sample_rate = self.tool.RATE
+        model.generate.side_effect = takes
+        self.seeds = mock.Mock()
+        with mock.patch.dict(sys.modules, torch=self.seeds), mock.patch("builtins.print"):
+            return self.tool.design(model, "en", "a voice", seed, **more)
+
+    def test_the_noise_in_the_pauses_is_measured(self):
+        self.assertAlmostEqual(-60, self.tool.pause_floor_db(self.take(-60), self.tool.RATE), delta=1)
+
+    def test_a_clip_of_silence_has_no_noise(self):
+        import numpy as np
+
+        self.assertEqual(-120.0, self.tool.pause_floor_db(np.zeros(self.tool.RATE), self.tool.RATE))
+
+    def test_the_first_clean_take_is_kept(self):
+        self.assertEqual(8, self.design(self.take(-50), self.take(-90), self.take(-95))[1])
+
+    def test_each_take_has_the_next_seed(self):
+        self.design(self.take(-50), self.take(-50), self.take(-90))
+        self.assertEqual([7, 8, 9], [c.args[0] for c in self.seeds.manual_seed.call_args_list])
+
+    def test_without_a_clean_take_the_quietest_is_kept(self):
+        self.assertEqual(8, self.design(self.take(-45), self.take(-60), self.take(-50), max_tries=3)[1])
+
+    def test_a_clean_take_of_the_wrong_length_is_not_enough(self):
+        self.assertEqual(8, self.design(self.take(-90, 6.5), self.take(-50), max_tries=2)[1])
+
+    def test_a_take_without_sound_is_made_again(self):
+        self.assertEqual(8, self.design(self.take(-90) * 0, self.take(-90))[1])
+
+    def test_no_take_that_reads_the_text_is_an_error(self):
+        self.assertRaises(RuntimeError, self.design, *[self.take(-90, 2)] * 5)
+
+    def test_a_kept_take_ends_in_silence(self):
+        wav = self.design(self.take(-90))[0]
+        self.assertEqual(0, abs(wav[-int(0.05 * self.tool.RATE):]).max())
 
 
 if __name__ == "__main__":

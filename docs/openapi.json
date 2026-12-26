@@ -794,7 +794,7 @@
           "Voices"
         ],
         "summary": "Design a voice",
-        "description": "Makes a voice from a gender and three sliders, and answers when it is there: half a minute to a few\nminutes, by the graphics card. It can then read every language that has voices to choose from.",
+        "description": "Makes a voice from a gender and three sliders, and answers when it is there: one to a few minutes, by\nthe graphics card. It can then read every language that has voices to choose from.",
         "operationId": "design_voice",
         "requestBody": {
           "required": true,
@@ -3113,6 +3113,18 @@
             "default": false,
             "description": "It was designed with `POST /v1/voices/design`, and can be deleted.",
             "type": "boolean"
+          },
+          "rev": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Eight characters that change when the voice's clip does: a sample kept under another `rev` is out of date. Empty when the clip cannot be read."
           }
         },
         "required": [

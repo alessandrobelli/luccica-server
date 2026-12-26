@@ -18,6 +18,7 @@ Standard library only: the GitHub check runs this without the server's packages.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import re
@@ -31,7 +32,7 @@ from .jsonfile import read_json, write_json
 
 SAFE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,59}$")
 DEFAULTS = "default_voices.json"
-PUBLIC = ("id", "label", "gender", "depth", "style", "pace", "default", "builtin", "custom")  # what the app is told
+PUBLIC = ("id", "label", "gender", "depth", "style", "pace", "default", "builtin", "custom", "rev")  # what the app is told
 TRAITS = ("depth", "style", "pace")  # each from 0 to 1, or None when nobody said
 
 # the shipped voices, all made by VoxCPM2 itself (tools/design_voice.py), none of a real person.
@@ -72,6 +73,7 @@ _DEPTH = {"m": ("A bright, clear adult male tenor voice", "A natural, grounded a
 _STYLE = ("a warm audiobook storyteller", "an articulate, engaging narrator",
           "a refined British BBC documentary commentator with crisp diction and calm poise")
 _PACE = ("at an unhurried, deliberate pace", "at a steady, measured, easy-to-follow pace", "at a crisp, alert, lively pace")
+_SOUND = "clean studio recording"  # without it some voices come with a hiss, which every narration then copies
 
 
 def _third(value: float) -> int:
@@ -87,7 +89,7 @@ def describe(gender: str, depth: float, style: float, pace: float) -> str:
     is a warm alto, never a deep one, which comes out distorted."""
     if gender not in _DEPTH:
         raise ValueError("gender is m or f")
-    text = f"{_DEPTH[gender][_third(depth)]}, {_STYLE[_third(style)]}, reading aloud {_PACE[_third(pace)]}"
+    text = f"{_DEPTH[gender][_third(depth)]}, {_STYLE[_third(style)]}, reading aloud {_PACE[_third(pace)]}, {_SOUND}"
     found = [w for w in _DISTORTS + (_TOO_LOW_FOR_A_WOMAN if gender == "f" else ()) if w in text.lower()]
     assert not found, f"words that distort the voice: {found}"
     return text
@@ -138,6 +140,23 @@ def default_label(lang: str) -> str:
 
 # ---------------------------------------------------------------- the voices there are
 
+_revs: dict[str, tuple[tuple[int, int], str]] = {}  # clip -> (its time and size, its rev)
+
+
+def rev(clip: Path) -> str:
+    """Eight characters that change when the clip does, for whoever keeps a copy of its sample. Empty when it cannot
+    be read. The clip is read again only when its time or size changed."""
+    try:
+        stat = clip.stat()
+        stamp = (stat.st_mtime_ns, stat.st_size)
+        known = _revs.get(str(clip))
+        if known is None or known[0] != stamp:
+            known = _revs[str(clip)] = (stamp, hashlib.sha256(clip.read_bytes()).hexdigest()[:8])
+        return known[1]
+    except OSError:
+        return ""
+
+
 def _entry(voice_id: str, clip: Path, info, builtin: bool = False, custom: bool = False) -> dict:
     """A voice as the server keeps it: the public fields and "voice", its clip. [info] was written by hand, or
     by an older server: what does not fit counts as not said."""
@@ -150,7 +169,7 @@ def _entry(voice_id: str, clip: Path, info, builtin: bool = False, custom: bool 
     return {"id": voice_id, "label": str(info.get("label") or voice_id),
             "gender": info.get("gender") if info.get("gender") in ("f", "m") else None,
             **{t: trait(t) for t in TRAITS},
-            "default": False, "builtin": builtin, "custom": custom, "voice": str(clip)}
+            "default": False, "builtin": builtin, "custom": custom, "rev": rev(clip), "voice": str(clip)}
 
 
 def _clips(folder: Path):
@@ -288,7 +307,7 @@ def preview(data: Path, voice: dict) -> Path:
     another one: changed, or that of another language with the same id. OSError or CalledProcessError when it cannot be."""
     clip = Path(voice["voice"])
     stat = clip.stat()
-    source = {"clip": str(clip), "mtime": stat.st_mtime_ns, "bytes": stat.st_size}
+    source = {"clip": str(clip), "mtime": stat.st_mtime_ns, "bytes": stat.st_size, "rev": rev(clip)}
     out, made_from = _preview_files(data, voice["id"])
     with _encoding:
         if out.is_file() and read_json(made_from) == source:
