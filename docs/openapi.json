@@ -685,7 +685,7 @@
           "Voices"
         ],
         "summary": "Every voice, by language",
-        "description": "The languages the server narrates, each with its voices, the default one first.",
+        "description": "The languages the server narrates, each with its voices, the default one first, and about how long the\ndesign of a new one takes on this computer.",
         "operationId": "list_voices",
         "responses": {
           "200": {
@@ -794,7 +794,7 @@
           "Voices"
         ],
         "summary": "Design a voice",
-        "description": "Makes a voice from a gender and three sliders, and answers when it is there: one to a few minutes, by\nthe graphics card. It can then read every language that has voices to choose from. A phone that may lock its\nscreen meanwhile uses `POST /v1/voices/design-jobs`.",
+        "description": "Makes a voice from a description, or from a gender and three sliders, and answers when it is there: one to a\nfew minutes, by the graphics card. It can then read every language that has voices to choose from. A phone that may lock its\nscreen meanwhile uses `POST /v1/voices/design-jobs`.",
         "operationId": "design_voice",
         "requestBody": {
           "required": true,
@@ -978,7 +978,7 @@
           "Voices"
         ],
         "summary": "Follow the design of a voice",
-        "description": "The last 50 that ended are kept, until the server is restarted.",
+        "description": "How far it is, and the voice once it is there. The last 50 that ended are kept, until the server is restarted.",
         "operationId": "voice_design_job",
         "parameters": [
           {
@@ -3244,6 +3244,18 @@
             "default": null,
             "description": "From 0 (unhurried) to 1 (brisk). Null when nobody said."
           },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The words it was designed from. Null for one made with the sliders, and for any other voice. Missing on an older server."
+          },
           "default": {
             "type": "boolean",
             "default": false,
@@ -3293,6 +3305,30 @@
             "description": "Whether `POST /v1/voices/design` and `POST /v1/voices/design-jobs` take this language.",
             "type": "boolean"
           },
+          "designModel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The name of the voice model that designs, to show: `VoxCPM2`. Null without `canDesign`. Missing on an older server, which takes no `description` in a design."
+          },
+          "designEstimateSeconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "About how many seconds a design takes on this computer, from 15 to 290: by its graphics card, then by its own last designs. Null without `canDesign`."
+          },
           "voices": {
             "description": "The default first, then those of the server, the designed ones and the language's own clips.",
             "items": {
@@ -3312,6 +3348,18 @@
       },
       "VoicesResponse": {
         "properties": {
+          "gpu": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The name of the graphics card, or null without one."
+          },
           "languages": {
             "additionalProperties": {
               "$ref": "#/components/schemas/LanguageVoices"
@@ -3335,7 +3383,16 @@
             ],
             "type": "string"
           },
+          "description": {
+            "description": "The voice in words, best in English. With it `gender`, `depth`, `style` and `pace` are optional and only written down: the words alone make the voice. Brackets become commas. Left out or empty: the four others are required. An older server ignores it (see `designModel`).",
+            "examples": [
+              "A warm, elderly Scottish storyteller with a soft, gentle voice"
+            ],
+            "maxLength": 300,
+            "type": "string"
+          },
           "gender": {
+            "description": "Required without `description`.",
             "enum": [
               "m",
               "f"
@@ -3343,7 +3400,7 @@
             "type": "string"
           },
           "depth": {
-            "description": "See Voice.",
+            "description": "See Voice. Required without `description`.",
             "examples": [
               0.6
             ],
@@ -3352,7 +3409,7 @@
             "type": "number"
           },
           "style": {
-            "description": "See Voice.",
+            "description": "See Voice. Required without `description`.",
             "examples": [
               0.2
             ],
@@ -3361,7 +3418,7 @@
             "type": "number"
           },
           "pace": {
-            "description": "See Voice.",
+            "description": "See Voice. Required without `description`.",
             "examples": [
               0.5
             ],
@@ -3382,11 +3439,7 @@
           }
         },
         "required": [
-          "lang",
-          "gender",
-          "depth",
-          "style",
-          "pace"
+          "lang"
         ],
         "title": "DesignVoice",
         "type": "object"
@@ -3428,6 +3481,77 @@
             ],
             "default": null,
             "description": "Why there is no voice, in a sentence that can be shown to the reader, when `state` is `failed`; null otherwise."
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "loading",
+                  "generating",
+                  "cleaning",
+                  "saving"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What it does now: loads the voice model, makes a take, takes the hiss out of the best one, writes the clip. Null before the first of them and once it ended. `cleaning` comes only when no take was clean."
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The take being made, from 1, while `stage` is `generating`; null otherwise."
+          },
+          "maxAttempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "How many takes it makes at most: it stops at the first clean one. Null with `attempt`."
+          },
+          "estimateSeconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "About how many seconds it takes in all, as estimated when it started."
+          },
+          "elapsedSeconds": {
+            "default": 0,
+            "description": "How many seconds it has run, or ran.",
+            "type": "integer"
+          },
+          "etaSeconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "About how many seconds are left: 0 when `done`, null when `failed` and when it takes longer than estimated."
           }
         },
         "required": [

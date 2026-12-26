@@ -58,6 +58,8 @@ class Voice(_Doc):
                                                      "deep bass-baritone, a woman's from a bright soprano to a warm alto. Null when nobody said.")
     style: Optional[float] = Field(None, description="From 0 (a storyteller) to 1 (a documentary commentator). Null when nobody said.")
     pace: Optional[float] = Field(None, description="From 0 (unhurried) to 1 (brisk). Null when nobody said.")
+    description: Optional[str] = Field(None, description="The words it was designed from. Null for one made with the sliders, and for "
+                                                         "any other voice. Missing on an older server.")
     default: bool = Field(False, description="The one voice that reads the language when a narration names none.")
     builtin: bool = Field(False, description="It comes with the server.")
     custom: bool = Field(False, description="It was designed with `POST /v1/voices/design` or `POST /v1/voices/design-jobs`, and can be deleted.")
@@ -69,20 +71,31 @@ class LanguageVoices(_Doc):
     default: str = Field(description="The id of the voice with `default`; empty when the language has no voices to choose from.")
     engine: str = Field(description="The voice model that reads the language: `voxcpm2` has voices to choose from, `qwen3` has one.")
     canDesign: bool = Field(description="Whether `POST /v1/voices/design` and `POST /v1/voices/design-jobs` take this language.")
+    designModel: Optional[str] = Field(None, description="The name of the voice model that designs, to show: `VoxCPM2`. Null without `canDesign`. "
+                                                         "Missing on an older server, which takes no `description` in a design.")
+    designEstimateSeconds: Optional[int] = Field(
+        None, description="About how many seconds a design takes on this computer, from 15 to 290: by its graphics card, then by its own "
+                          "last designs. Null without `canDesign`.")
     voices: list[Voice] = Field(description="The default first, then those of the server, the designed ones and the language's own clips.")
 
 
 class VoicesResponse(_Doc):
+    gpu: Optional[str] = Field(None, description="The name of the graphics card, or null without one.")
     languages: dict[str, LanguageVoices] = Field(description="The languages the server narrates, by code.")
 
 
 class DesignVoice(_Doc):
     lang: str = Field(description="The language of the sample it reads: one with `canDesign`. The voice can then read the others too.",
                       examples=["en"])
-    gender: Literal["m", "f"]
-    depth: float = Field(ge=0, le=1, description="See Voice.", examples=[0.6])
-    style: float = Field(ge=0, le=1, description="See Voice.", examples=[0.2])
-    pace: float = Field(ge=0, le=1, description="See Voice.", examples=[0.5])
+    description: Optional[str] = Field(
+        None, max_length=300, description="The voice in words, best in English. With it `gender`, `depth`, `style` and `pace` are optional and "
+                                          "only written down: the words alone make the voice. Brackets become commas. Left out or empty: "
+                                          "the four others are required. An older server ignores it (see `designModel`).",
+        examples=["A warm, elderly Scottish storyteller with a soft, gentle voice"])
+    gender: Optional[Literal["m", "f"]] = Field(None, description="Required without `description`.")
+    depth: Optional[float] = Field(None, ge=0, le=1, description="See Voice. Required without `description`.", examples=[0.6])
+    style: Optional[float] = Field(None, ge=0, le=1, description="See Voice. Required without `description`.", examples=[0.2])
+    pace: Optional[float] = Field(None, ge=0, le=1, description="See Voice. Required without `description`.", examples=[0.5])
     label: Optional[str] = Field(None, max_length=80, description="Its name. Left out or empty: one made from the other fields.")
     seed: Optional[int] = Field(None, ge=0, lt=2 ** 32, description="The same seed and fields give the same voice. Left out: a new voice each time.")
 
@@ -93,6 +106,15 @@ class VoiceDesignJob(_Doc):
     voice: Optional[Voice] = Field(None, description="The new voice, once `state` is `done`; null until then.")
     error: Optional[str] = Field(None, description="Why there is no voice, in a sentence that can be shown to the reader, when `state` is "
                                                    "`failed`; null otherwise.")
+    stage: Optional[Literal["loading", "generating", "cleaning", "saving"]] = Field(
+        None, description="What it does now: loads the voice model, makes a take, takes the hiss out of the best one, writes the clip. Null "
+                          "before the first of them and once it ended. `cleaning` comes only when no take was clean.")
+    attempt: Optional[int] = Field(None, description="The take being made, from 1, while `stage` is `generating`; null otherwise.")
+    maxAttempts: Optional[int] = Field(None, description="How many takes it makes at most: it stops at the first clean one. Null with `attempt`.")
+    estimateSeconds: Optional[int] = Field(None, description="About how many seconds it takes in all, as estimated when it started.")
+    elapsedSeconds: int = Field(0, description="How many seconds it has run, or ran.")
+    etaSeconds: Optional[int] = Field(None, description="About how many seconds are left: 0 when `done`, null when `failed` and when it takes "
+                                                        "longer than estimated.")
 
 
 class SetDefaultVoice(_Doc):

@@ -185,7 +185,7 @@ language it speaks; a language read by Qwen3-TTS has one voice and nothing to ch
 
 ```json
 {"id": "warm-female", "label": "Warm Alto (Female)", "gender": "f", "depth": 0.8, "style": 0.25, "pace": 0.4,
- "default": false, "builtin": true, "custom": false, "rev": "4386f548"}
+ "description": null, "default": false, "builtin": true, "custom": false, "rev": "4386f548"}
 ```
 
 - `gender`: `m`, `f`, or `null` when nobody said (a clip the user put in the data folder).
@@ -194,6 +194,8 @@ language it speaks; a language read by Qwen3-TTS has one voice and nothing to ch
     bass-baritone. `f`: a bright soprano, a mezzo, a warm alto (never a deep voice: it comes out distorted).
   - `style`: 0 a storyteller, 0.5 balanced, 1 a documentary commentator.
   - `pace`: 0 unhurried, 0.5 steady, 1 brisk.
+- `description`: the words the voice was designed from; `null` for one made with the sliders, and for any other voice.
+  Missing on older servers.
 - `default`: the one voice that reads the language when a narration names none.
 - `builtin`: it comes with the server. `custom`: it was designed here, and can be deleted.
 - `rev`: eight characters (`0-9a-f`) that change when the voice's clip does. Keep a downloaded sample together with its
@@ -205,24 +207,40 @@ has the same order with the default moved to the end. The built-in ones are
 language, and `it-default` for Italian. Another language's own narrator is `<lang>-default`, and so is the clip that
 the user's `voices.json` gives a language.
 
-- `GET /v1/voices` → `{"languages": {"en": {"default": "doc-male", "engine": "voxcpm2", "canDesign": true, "voices": [<voice>, ...]}, ...}}`.
+- `GET /v1/voices` → `{"gpu": "NVIDIA GeForce RTX 5080", "languages": {"en": {"default": "doc-male", "engine": "voxcpm2",
+  "canDesign": true, "designModel": "VoxCPM2", "designEstimateSeconds": 45, "voices": [<voice>, ...]}, ...}}`.
   With `engine` `qwen3`: `default` is `""`, `canDesign` false and `voices` empty.
+  - `gpu`: the graphics card's name, `null` without one.
+  - `designModel`: the name of the voice model that designs, to show. `null` without `canDesign`. A server whose answer has
+    no `designModel` at all is older: a design there takes no `description`, and a job has none of the live fields below.
+  - `designEstimateSeconds`: about how long a design takes here, from 15 to 290. At first by the graphics card, then by
+    the median of the last 8 designs on it; `gpuShare` counts too. `null` without `canDesign`.
 - `GET /v1/voices/{id}/sample[?lang=it]` → `audio/mp4` (AAC, 48 kHz mono), about ten seconds. `lang` says which voice is
   meant when two languages have one with the same id. `404`: no such voice. `500`: it could not be made.
-- `POST /v1/voices/design` with `{"lang", "gender", "depth", "style", "pace", "label"?, "seed"?}` → the new voice. The
-  answer comes when the voice is made: one to three minutes on a fast graphics card (a take with a hiss is made again,
+- `POST /v1/voices/design` with `{"lang", "gender", "depth", "style", "pace", "label"?, "seed"?}` or
+  `{"lang", "description", "gender"?, "depth"?, "style"?, "pace"?, "label"?, "seed"?}` → the new voice. `description` is the
+  voice in words, at most 300 characters, best in English; brackets in it become commas. The words alone make the voice
+  then: a gender or a slider sent with them is only written down. Without it, or with an empty one, the gender and the
+  three sliders are required. The answer comes when the voice is made: one to three minutes on a fast graphics card (a take with a hiss is made again,
   and when none is clean ffmpeg's `afftdn` filter takes the noise out of the best one), at most 5 minutes, so wait that
   long for it. A phone may drop the request when its screen locks: use `design-jobs` below there. `lang` is the language
   of the sample it reads; every language gets the voice. `label` (at most 80 characters) is made from the other fields
   when left out. `400`: a field does not fit, or the language has one voice only. `409`: VoxCPM2 is not installed, a job
   is running, or another voice is being designed. `500`: it could not be made.
 - `POST /v1/voices/design-jobs` with the same body → at once
-  `{"id": "v0123456789abcdef", "state": "running", "voice": null, "error": null}`; the voice is made in the background.
+  `{"id": "v0123456789abcdef", "state": "running", "voice": null, "error": null, "stage": null, "attempt": null,
+  "maxAttempts": null, "estimateSeconds": 45, "elapsedSeconds": 0, "etaSeconds": 45}`; the voice is made in the background.
   The same `400` and `409`, before anything is started. `500`: it could not be started. An older server
   answers `405` (`404` without `voiceChoice`): use `POST /v1/voices/design` there.
 - `GET /v1/voices/design-jobs/{id}` → the same object. `state` `running`: ask again in a few seconds. `done`: `voice` is
   the new voice. `failed`: `error` is a sentence to show. `404`: no such job. The server remembers the last 50 that ended,
   and none after a restart: look for the voice in `/v1/voices` then.
+  - `stage`: `loading` (the voice model), `generating` (a take: `attempt` of at most `maxAttempts`, it stops at the first
+    clean one), `cleaning` (the hiss of the best one, only when none was clean), `saving`. `null` before the first of them
+    and once the job ended; `attempt` and `maxAttempts` are `null` in every stage but `generating`.
+  - `estimateSeconds`: about how long it takes in all, as estimated at its start. `elapsedSeconds`: how long it has run, or ran.
+  - `etaSeconds`: about how long it still takes; `0` when `done`. `null` when `failed`, and when it takes longer than
+    estimated: show the elapsed time then.
 - `PUT /v1/voices/default` with `{"lang", "voice"}` → `{"lang", "default", "label"}`: the voice of the narrations that name
   none, for every phone. `voice` `""` goes back to the built-in one. `400`: the language has nothing to choose, or not this
   voice. Narrations already sent, finished or waiting, keep the voice they were sent with; a book sent again without

@@ -38,11 +38,13 @@ twice returns the existing job (or its finished result) instead of redoing it.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
 import os
 import queue
+import re
 import secrets
 import shutil
 import subprocess
@@ -442,6 +444,21 @@ def _gpu_name() -> str | None:
         return torch.cuda.get_device_name(0) if torch.cuda.is_available() and torch.cuda.device_count() > 0 else None
     except (AssertionError, RuntimeError):
         return None
+
+
+@functools.cache  # asked at every GET /v1/voices, and it stays the same while the server runs
+def _gpu_hardware() -> dict:
+    """What the graphics card is, for the estimates: all None without one (see _gpu_name)."""
+    import torch
+
+    try:
+        if torch.cuda.is_available() and torch.cuda.device_count() > 0:
+            card = torch.cuda.get_device_properties(0)
+            return {"gpu": card.name, "vramGb": round(card.total_memory / 1024 ** 3, 1), "smCount": card.multi_processor_count,
+                    "computeCap": f"{card.major}.{card.minor}"}
+    except (AssertionError, RuntimeError):
+        pass
+    return {"gpu": None, "vramGb": None, "smCount": None, "computeCap": None}
 
 
 def _free_bytes() -> int | None:
@@ -912,6 +929,14 @@ def _can_design(lang: str) -> bool:
     return lang in languages.SAMPLE_TEXT and "voxcpm2" in narrate.installed_voices()
 
 
+def _design_estimate(engine: str) -> int | None:
+    """About how many seconds a voice takes to design on this computer now; None for a voice model that designs none."""
+    card = _gpu_hardware()
+    return voiceshelf.estimate_design_seconds(engine, card["gpu"], card["vramGb"], card["smCount"],
+                                              gpu_share=gpu_share.read(GPU_SHARE_FILE), one_job=ONE_JOB,
+                                              history=voiceshelf.read_design_timings(DATA, engine, card["gpu"]))
+
+
 def _voices_of(lang: str) -> list[dict]:
     return [voiceshelf.public(v) for v in narrate.voice_library(DATA, lang).values()]
 
@@ -924,13 +949,16 @@ def _default_voice_id(lang: str) -> str:
 @app.get("/v1/voices", dependencies=[Depends(auth)], tags=["Voices"], summary="Every voice, by language",
          responses=apidoc.answers(apidoc.VoicesResponse))
 def list_voices():
-    """The languages the server narrates, each with its voices, the default one first."""
+    """The languages the server narrates, each with its voices, the default one first, and about how long the
+    design of a new one takes on this computer."""
     out = {}
     for lang, config in narrate.voices(DATA).items():
-        known = _voices_of(lang)
+        known, can_design = _voices_of(lang), config["engine"] == "voxcpm2" and _can_design(lang)
         out[lang] = {"default": next((v["id"] for v in known if v["default"]), ""), "engine": config["engine"],
-                     "canDesign": config["engine"] == "voxcpm2" and _can_design(lang), "voices": known}
-    return {"languages": out}
+                     "canDesign": can_design,
+                     "designModel": languages.VOICE_MODELS[config["engine"]]["label"] if can_design else None,
+                     "designEstimateSeconds": _design_estimate(config["engine"]) if can_design else None, "voices": known}
+    return {"gpu": _gpu_hardware()["gpu"], "languages": out}
 
 
 @app.get("/v1/voices/{voice_id}/sample", dependencies=[Depends(auth)], tags=["Voices"], summary="Hear a voice",
@@ -954,14 +982,30 @@ def voice_sample(voice_id: str, lang: str = ""):
     return FileResponse(sample, media_type="audio/mp4")
 
 
-def _design_fields(body: dict) -> tuple[str, dict, str, int]:
-    """The gender, the sliders, the name and the seed of a voice to design, checked."""
+def _design_fields(body: dict) -> dict:
+    """The voice to design, checked: its name, its seed, the words VoxCPM2 is asked with (prompt) and what is written down
+    of it (meta). With a description the gender and the sliders may be missing, and are only written down."""
+    description = body.get("description")
+    if description is not None and not isinstance(description, str):
+        raise HTTPException(status_code=400, detail="description must be a text")
+    if description and description.strip():
+        try:
+            description = voiceshelf.clean_description(description)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="description must be a text in words of at most "
+                                                        f"{voiceshelf.MAX_DESCRIPTION} characters")
+    else:
+        description = None
     gender = body.get("gender")
-    if gender not in ("m", "f"):
+    if description and gender in (None, ""):
+        gender = None
+    elif gender not in ("m", "f"):
         raise HTTPException(status_code=400, detail="gender must be m or f")
     traits = {}
     for name in voiceshelf.TRAITS:
         value = body.get(name)
+        if description and value is None:
+            continue
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:  # NaN is not either
             raise HTTPException(status_code=400, detail=f"{name} must be a number from 0 to 1")
         traits[name] = float(value)
@@ -973,7 +1017,15 @@ def _design_fields(body: dict) -> tuple[str, dict, str, int]:
         seed = secrets.randbelow(2 ** 31)
     if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2 ** 32:
         raise HTTPException(status_code=400, detail="seed must be a whole number from 0 to 4294967295")
-    return gender, traits, " ".join((label or "").split()) or voiceshelf.auto_label(gender, **traits), seed
+    label = " ".join((label or "").split())
+    if description:
+        label = label or voiceshelf.label_from_description(description)
+        prompt = voiceshelf.compose_description(description=description)
+    else:
+        label = label or voiceshelf.auto_label(gender, **traits)
+        prompt = voiceshelf.compose_description(gender=gender, **traits)
+    meta = {**({"gender": gender} if gender else {}), **traits, **({"description": description} if description else {})}
+    return {"label": label, "seed": seed, "prompt": prompt, "meta": meta}
 
 
 @app.post("/v1/voices/design", dependencies=[Depends(auth)], tags=["Voices"], summary="Design a voice",
@@ -981,8 +1033,8 @@ def _design_fields(body: dict) -> tuple[str, dict, str, int]:
           responses=apidoc.answers(apidoc.Voice, {400: "The body does not fit, or the language has no voices to design",
                                                   409: "Not now: see the detail", 500: "The voice could not be made"}))
 def design_voice(body: dict = Body(...)):
-    """Makes a voice from a gender and three sliders, and answers when it is there: one to a few minutes, by
-    the graphics card. It can then read every language that has voices to choose from. A phone that may lock its
+    """Makes a voice from a description, or from a gender and three sliders, and answers when it is there: one to a
+    few minutes, by the graphics card. It can then read every language that has voices to choose from. A phone that may lock its
     screen meanwhile uses `POST /v1/voices/design-jobs`."""
     wanted = _design_wanted(body)
     give_back = _take_card_for_design()
@@ -1002,11 +1054,13 @@ def start_voice_design(body: dict = Body(...)):
     wanted = _design_wanted(body)
     give_back = _take_card_for_design()
     job_id = "v" + secrets.token_hex(8)
-    job = {"id": job_id, "state": "running", "voice": None, "error": None}
     try:
         voice_id = voiceshelf.new_id(wanted["label"])
+        job = {"id": job_id, "state": "running", "voice": None, "error": None, "stage": None, "attempt": None, "maxAttempts": None,
+               "estimateSeconds": _design_estimate("voxcpm2"), "_started_at": time.monotonic(), "_ended_at": None}
+        started = _design_job_view(job)
         with _design_jobs_lock:
-            _design_jobs[job_id] = dict(job)
+            _design_jobs[job_id] = job
             _prune_design_jobs()
         threading.Thread(target=_design_in_background, args=(job_id, voice_id, wanted, give_back), daemon=True).start()
     except Exception as e:  # noqa: BLE001
@@ -1015,18 +1069,32 @@ def start_voice_design(body: dict = Body(...)):
         give_back()
         log(f"the design of a voice could not be started: {type(e).__name__}: {e}")
         raise HTTPException(status_code=500, detail=DESIGN_FAILED)
-    return job
+    return started
+
+
+def _design_job_view(job: dict) -> dict:
+    """A job as the phone gets it: with how long it has run and about how long it still takes, without the clock's own times."""
+    elapsed = int(max(0, (job["_ended_at"] or time.monotonic()) - job["_started_at"]))
+    estimate, eta = job["estimateSeconds"], None
+    if job["state"] == "done":
+        eta = 0
+    elif job["state"] == "running":
+        if job["stage"] in ("cleaning", "saving"):
+            eta = 5 if job["stage"] == "cleaning" else 2
+        elif estimate is not None and elapsed < estimate:  # past it nobody knows
+            eta = max(5, estimate - elapsed)
+    return {**{k: v for k, v in job.items() if not k.startswith("_")}, "elapsedSeconds": elapsed, "etaSeconds": eta}
 
 
 @app.get("/v1/voices/design-jobs/{job_id}", dependencies=[Depends(auth)], tags=["Voices"], summary="Follow the design of a voice",
          responses=apidoc.answers(apidoc.VoiceDesignJob, {404: "The server does not have this voice design job"}))
 def voice_design_job(job_id: str):
-    """The last 50 that ended are kept, until the server is restarted."""
+    """How far it is, and the voice once it is there. The last 50 that ended are kept, until the server is restarted."""
     with _design_jobs_lock:
         job = _design_jobs.get(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail="The server does not have this voice design job.")
-        return dict(job)
+        return _design_job_view(job)
 
 
 def _prune_design_jobs() -> None:
@@ -1037,9 +1105,13 @@ def _prune_design_jobs() -> None:
 
 
 def _design_in_background(job_id: str, voice_id: str, wanted: dict, give_back) -> None:
+    def on_stage(stage: str, attempt: int | None, max_attempts: int | None) -> None:
+        with _design_jobs_lock:
+            _design_jobs[job_id].update(stage=stage, attempt=attempt, maxAttempts=max_attempts)
+
     ended = {"state": "failed", "error": DESIGN_FAILED}
     try:
-        ended = {"state": "done", "voice": _make_voice(voice_id, **wanted)}
+        ended = {"state": "done", "voice": _make_voice(voice_id, **wanted, on_stage=on_stage)}
     except HTTPException as e:  # its words are for the phone, and the log has the cause already
         ended["error"] = e.detail
     except Exception as e:  # noqa: BLE001
@@ -1048,7 +1120,7 @@ def _design_in_background(job_id: str, voice_id: str, wanted: dict, give_back) -
     finally:
         give_back()  # before it is told: a phone that sees the end may ask for the next voice at once
         with _design_jobs_lock:
-            _design_jobs[job_id].update(ended)
+            _design_jobs[job_id].update(ended, stage=None, attempt=None, maxAttempts=None, _ended_at=time.monotonic())
             _prune_design_jobs()
 
 
@@ -1056,11 +1128,11 @@ def _design_wanted(body: dict) -> dict:
     """The voice to design, checked; 400 when the body does not fit, 409 when this server cannot design one."""
     lang = body.get("lang")
     _design_language(lang)
-    gender, traits, label, seed = _design_fields(body)
+    fields = _design_fields(body)
     if not _can_design(lang):
         raise HTTPException(status_code=409, detail="This server cannot design voices: its installer adds the voice model VoxCPM2 "
                                                     "with a language that uses it.")
-    return {"lang": lang, "gender": gender, "traits": traits, "label": label, "seed": seed}
+    return {"lang": lang, **fields}
 
 
 def _take_card_for_design():
@@ -1089,43 +1161,93 @@ def _take_card_for_design():
     return give_back
 
 
-def _make_voice(voice_id: str, lang: str, gender: str, traits: dict, label: str, seed: int) -> dict:
+def _make_voice(voice_id: str, lang: str, label: str, seed: int, prompt: str, meta: dict, on_stage=None) -> dict:
     """Designs the voice and keeps it. The caller has the graphics card (_take_card_for_design)."""
     log(f"designing a voice: {label}")
+    began = time.monotonic()
     clip = voiceshelf.custom_clip(DATA, voice_id)
     with awake.while_working():
         if ONE_JOB:
             models.unload_whisper()  # a small card has no room for both
-        _run_design(lang, clip, voiceshelf.describe(gender, **traits), seed)
+        _run_design(lang, clip, prompt, seed, on_stage)
         try:
-            voice = voiceshelf.save_custom(DATA, voice_id, {"label": label, "gender": gender, **traits, "lang": lang, "seed": seed})
+            voice = voiceshelf.save_custom(DATA, voice_id, {"label": label, **meta, "lang": lang, "seed": seed})
         except Exception:
             clip.unlink(missing_ok=True)  # else it would be offered as a voice without a name
             raise
+    try:
+        voiceshelf.record_design_timing(DATA, "voxcpm2", _gpu_hardware()["gpu"], time.monotonic() - began,
+                                        gpu_share=gpu_share.read(GPU_SHARE_FILE))
+    except OSError as e:  # the voice is there: only the next estimate knows less
+        log(f"how long the voice took could not be written down: {e}")
     log(f"voice designed: {label} ({voice_id})")
     return voiceshelf.public(voice)
 
 
-def _run_design(lang: str, clip: Path, description: str, seed: int) -> None:
-    """tools/design_voice.py in the voice model's own Python. What went wrong goes to the log, never to the phone."""
+_STAGE = re.compile(r"stage: (?:(loading|cleaning|saving)|(generating) (\d+)/(\d+))")  # a line of tools/design_voice.py
+
+
+def _run_design(lang: str, clip: Path, description: str, seed: int, on_stage=None) -> None:
+    """tools/design_voice.py in the voice model's own Python. [on_stage] is told how far it is: (stage, take, takes at most),
+    the last two only while generating. What went wrong goes to the log, never to the phone."""
+    takes: list[str] = []
     try:
-        done = subprocess.run([narrate._voice_python("voxcpm2"), str(paths.REPO / "tools" / "design_voice.py"), lang, str(clip),
-                               "--description", description, "--seed", str(seed)],
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                              encoding="utf-8", errors="replace", timeout=DESIGN_SECONDS, env=narrate.worker_environ("voxcpm2"),
-                              creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
-                              | getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        why = None if done.returncode == 0 and clip.is_file() else (done.stderr.strip().splitlines() or ["no clip was written"])[-1]
+        status, errors, late = _follow_design(
+            # with "=", a description that begins with a dash is not taken for an option
+            [narrate._voice_python("voxcpm2"), str(paths.REPO / "tools" / "design_voice.py"), lang, str(clip),
+             f"--description={description}", "--seed", str(seed)], takes, on_stage)
+        if status == 0 and clip.is_file():
+            why = None
+        elif late:
+            why = f"stopped after {DESIGN_SECONDS} s"
+        else:
+            why = (errors.strip().splitlines() or ["no clip was written"])[-1]
     except (OSError, subprocess.SubprocessError) as e:
         why = f"{type(e).__name__}: {e}"
     if why is None:
-        for line in done.stdout.splitlines():
-            if line.startswith("take "):  # how clean each one was
-                log(f"  {line}")
+        for line in takes:  # how clean each one was
+            log(f"  {line}")
     else:
         clip.unlink(missing_ok=True)
         log(f"the voice could not be designed: {why}")
         raise HTTPException(status_code=500, detail=DESIGN_FAILED)
+
+
+def _follow_design(argv: list[str], takes: list[str], on_stage) -> tuple[int, str, bool]:
+    """Runs the program and reads its lines as they come, for DESIGN_SECONDS at most: its exit code, its errors, and
+    whether it was stopped for being late. Nothing of it is left when this returns or raises."""
+    errors: list[str] = []
+    late = threading.Event()
+    with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          encoding="utf-8", errors="replace", env=narrate.worker_environ("voxcpm2"),
+                          creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+                          | getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:  # closes both pipes
+
+        def stop() -> None:
+            late.set()
+            proc.kill()
+
+        started: list[threading.Thread] = []
+        timer = threading.Timer(DESIGN_SECONDS, stop)
+        try:
+            # its errors are read beside its lines: a full pipe would make it wait for ever
+            for t in (threading.Thread(target=lambda: errors.append(proc.stderr.read()), daemon=True), timer):
+                t.daemon = True
+                t.start()
+                started.append(t)
+            for line in proc.stdout:
+                if line.startswith("take "):
+                    takes.append(line.rstrip())
+                elif on_stage is not None and (said := _STAGE.fullmatch(line.strip())):
+                    on_stage(said[1] or said[2], *(int(n) if n else None for n in said.group(3, 4)))
+            proc.wait()
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
+            for t in started:
+                t.join()
+    return proc.returncode, "".join(errors), late.is_set()
 
 
 @app.put("/v1/voices/default", dependencies=[Depends(auth)], tags=["Voices"], summary="Choose the voice of a language",

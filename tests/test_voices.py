@@ -77,6 +77,109 @@ class DescribeTest(unittest.TestCase):
             self.assertRegex(voices.new_id(label), voices.SAFE_ID)
 
 
+class DescribedTest(unittest.TestCase):
+    """A voice in somebody's own words."""
+
+    def test_brackets_become_commas(self):
+        # the design program puts the description in a pair of its own: one inside would end it early
+        self.assertEqual("A deep voice, old, kind, and slow", voices.clean_description("A deep voice (old, kind) and slow"))
+
+    def test_spaces_and_lines_become_one_space(self):
+        self.assertEqual("a warm voice", voices.clean_description("  a \n warm\t voice "))
+
+    def test_commas_at_the_ends_and_in_a_row_go(self):
+        self.assertEqual("warm, slow", voices.clean_description("((warm)), , (slow),"))
+
+    def test_a_character_no_command_line_takes_goes(self):
+        self.assertEqual("a warm voice", voices.clean_description("a\0warm\ud800voice"))
+
+    def test_300_characters_fit_also_with_a_comma_after_every_one(self):
+        for text in ("x" * 300, "a," * 149 + "bc", "a(" * 149 + "bc"):
+            self.assertEqual(300, len(voices.clean_description(text)))
+
+    def test_more_or_nothing_is_refused(self):
+        for text in ("x" * 301, "", "  ", "(),", "\0"):
+            self.assertRaises(ValueError, voices.clean_description, text)
+
+    def test_it_is_asked_to_be_clean(self):
+        self.assertEqual("A warm voice, clean studio recording", voices.compose_description("A warm voice"))
+
+    def test_it_is_not_asked_twice(self):
+        for text in ("A voice, Studio Recording", "A voice in a CLEAN STUDIO"):
+            self.assertEqual(text, voices.compose_description(text))
+
+    def test_the_words_count_and_not_the_sliders(self):
+        self.assertEqual(voices.compose_description("A warm voice"), voices.compose_description("A warm voice", "m", 1, 1, 1))
+
+    def test_without_words_the_sliders_count(self):
+        for none in (None, "", "  "):
+            self.assertEqual(voices.describe("f", 1, 0, 0.5), voices.compose_description(none, "f", 1, 0, 0.5))
+
+    def test_without_words_every_slider_is_needed(self):
+        whole = {"gender": "f", "depth": 1, "style": 0, "pace": 0.5}
+        for name in whole:
+            self.assertRaises(ValueError, voices.compose_description, **{**whole, name: None})
+
+    def test_it_is_named_by_its_first_words(self):
+        for text, label in {"a warm, elderly Scottish storyteller with a soft voice": "Warm, elderly Scottish storyteller",
+                            "The old sailor.": "Old sailor", "An owl": "Owl", "theatre actor;": "Theatre actor",
+                            "extraordinarily knowledgeable grandmotherly storyteller": "Extraordinarily knowledgeable",
+                            "": "Custom Voice", "a " + "x" * 41: "Custom Voice", "...": "Custom Voice"}.items():
+            self.assertEqual(label, voices.label_from_description(text))
+
+
+class EstimateTest(unittest.TestCase):
+    def seconds(self, gpu=None, **more):
+        return voices.estimate_design_seconds("voxcpm2", gpu, **more)
+
+    def test_a_card_that_is_known(self):
+        cards = {"NVIDIA GeForce RTX 5080": 45, "NVIDIA RTX 6000 Ada Generation": 45, "NVIDIA GeForce RTX 4080": 60, "NVIDIA L40S": 60,
+                 "NVIDIA GeForce RTX 3080": 80, "NVIDIA L4": 80, "NVIDIA GeForce RTX 3060": 115, "Tesla T4": 115}
+        self.assertEqual(cards, {name: self.seconds(name) for name in cards})
+
+    def test_a_ti_is_not_taken_for_the_card_without(self):
+        cards = {"RTX 5070 Ti": 60, "RTX 5070": 60, "RTX 4070 Ti": 60, "RTX 4070": 80, "RTX 4060 Ti": 80, "RTX 4060": 115}
+        self.assertEqual(cards, {name: self.seconds(name) for name in cards})
+
+    def test_another_card_goes_by_its_size(self):
+        self.assertEqual([50, 75, 75, 115], [self.seconds("RTX 9999", sm_count=n, vram_gb=48) for n in (75, 74, 45, 44)])
+
+    def test_without_its_size_by_its_memory(self):
+        self.assertEqual([50, 75, 75, 115, 115], [self.seconds("RTX 9999", vram_gb=n) for n in (16, 15.9, 12, 11.9, None)])
+
+    def test_without_a_card(self):
+        self.assertEqual(240, self.seconds())
+
+    def test_half_of_the_card_takes_longer(self):
+        self.assertEqual(68, self.seconds("RTX 5080", gpu_share=50))  # 45 * 2 ** 0.6
+
+    def test_below_a_quarter_it_grows_no_more(self):
+        self.assertEqual(self.seconds("RTX 5080", gpu_share=25), self.seconds("RTX 5080", gpu_share=10))
+
+    def test_one_job_at_a_time_makes_room_first(self):
+        self.assertEqual(50, self.seconds("RTX 5080", one_job=True))
+
+    def test_it_stays_below_the_time_a_design_is_stopped_after(self):
+        self.assertEqual(290, self.seconds(gpu_share=50))
+
+    def test_a_model_that_designs_none_has_none(self):
+        self.assertIsNone(voices.estimate_design_seconds("qwen3", "RTX 5080"))
+
+    def test_the_last_designs_count_more_than_the_card(self):
+        self.assertEqual(90, self.seconds("RTX 5080", one_job=True, history=[{"seconds": s, "share": 100} for s in (30, 90, 200)]))
+
+    def test_a_design_with_half_of_the_card_counts_as_one_with_all_of_it(self):
+        half = [{"seconds": 100 * 2 ** 0.6, "share": 50}]
+        self.assertEqual([100, 152], [self.seconds("RTX 5080", history=half, gpu_share=s) for s in (100, 50)])
+
+    def test_the_last_designs_stay_within_the_limits_too(self):
+        self.assertEqual([15, 290], [self.seconds(history=[{"seconds": s}]) for s in (5, 600)])
+
+    def test_what_is_no_time_does_not_count(self):
+        odd = [{"seconds": 0}, {"seconds": "9"}, {"seconds": True}, {"seconds": float("nan")}, {}, 7, None]
+        self.assertEqual([45, 100], [self.seconds("RTX 5080", history=h) for h in (odd, odd + [{"seconds": 100, "share": "x"}])])
+
+
 class ShippedTest(unittest.TestCase):
     """What the repository ships."""
 
@@ -160,7 +263,7 @@ class CatalogTest(Shelf):
         nonna = voices.public(voices.by_id(self.data, "it")["nonna"])
         del nonna["rev"]
         self.assertEqual({"id": "nonna", "label": "Nonna", "gender": "f", "depth": None, "style": None, "pace": None,
-                          "default": False, "builtin": False, "custom": False}, nonna)
+                          "description": None, "default": False, "builtin": False, "custom": False}, nonna)
 
     def test_a_clip_with_a_name_of_any_kind_is_still_a_voice(self):
         self.clip(self.data / "voices" / "it" / "La Nonna.wav")
@@ -273,6 +376,55 @@ class LegacyIdTest(Shelf):
         self.assertEqual(mine, voices.renamed_clip(mine))
 
 
+class TimingTest(Shelf):
+    """How long the last designs took, as it is written down."""
+
+    def read(self, gpu="RTX 5080"):
+        return voices.read_design_timings(self.data, "voxcpm2", gpu)
+
+    def record(self, *seconds, gpu="RTX 5080", **more):
+        for s in seconds:
+            voices.record_design_timing(self.data, "voxcpm2", gpu, s, **more)
+
+    def test_the_last_eight_are_kept(self):
+        self.record(*range(10, 20))
+        self.assertEqual([float(n) for n in range(12, 20)], [e["seconds"] for e in self.read()])
+
+    def test_each_has_its_share(self):
+        self.record(61.26, gpu_share=50)
+        self.assertEqual([{"seconds": 61.3, "share": 50}], self.read())
+
+    def test_a_time_is_kept_within_reason(self):
+        self.record(0.1, 9999)
+        self.assertEqual([5.0, 600.0], [e["seconds"] for e in self.read()])
+
+    def test_each_card_has_its_own(self):
+        self.record(50)
+        self.record(200, gpu=None)
+        self.assertEqual(([50.0], [200.0], []), tuple([e["seconds"] for e in self.read(g)] for g in ("RTX 5080", None, "RTX 3060")))
+
+    def test_a_damaged_file_counts_as_none_and_is_written_again(self):
+        file = self.data / "voices" / voices.DESIGN_TIMINGS
+        file.parent.mkdir()
+        for text in ("{", "[1]", '{"voxcpm2|RTX 5080": 3}', '{"voxcpm2|RTX 5080": [3, {"seconds": "x"}]}'):
+            file.write_text(text, encoding="utf-8")
+            before = self.read()
+            self.record(50)
+            self.assertEqual(([], 1), (before, len(self.read())), text)
+
+
+class DescriptionKeptTest(Shelf):
+    def said(self, **more):
+        self.custom(**more)
+        return voices.public(voices.by_id(self.data, "en")["custom-mine-abc123"])["description"]
+
+    def test_the_words_of_a_voice_are_told(self):
+        self.assertEqual("A warm voice", self.said(description=" A warm voice "))
+
+    def test_what_is_no_text_counts_as_not_said(self):
+        self.assertEqual([None] * 4, [self.said(**more) for more in ({}, {"description": ""}, {"description": " "}, {"description": 3})])
+
+
 class DeleteTest(Shelf):
     ID = "custom-mine-abc123"
 
@@ -343,7 +495,7 @@ class PreviewTest(Shelf):
 # the requests, tried in a Python of its own (run_in_a_home), with the voice models taken as installed and the design
 # program replaced: no model is loaded. The app's lifespan does not run, so the narrations stay in line
 _SETUP = r"""
-import contextlib, json, os, subprocess, threading
+import contextlib, json, os, subprocess, sys, threading
 from pathlib import Path
 from unittest import mock
 from starlette.testclient import TestClient
@@ -355,21 +507,31 @@ TEXT = {"lang": "en", "tokens": ["Once", "upon"], "paragraphs": [0]}
 SLIDERS = {"lang": "en", "gender": "f", "depth": 1.0, "style": 0, "pace": 0.5}
 installed = {"voxcpm2", "qwen3"}
 narrate.installed_voices = lambda: set(installed)
-real_run, designs, spoiled = subprocess.run, [], {}
+designs, spoiled = [], {}
+CARD = "NVIDIA GeForce RTX 5080"
+real_hardware = server._gpu_hardware
+server._gpu_hardware = lambda: {"gpu": CARD, "vramGb": 15.9, "smCount": 84, "computeCap": "12.0"}  # not the card of this computer
+# in place of tools/design_voice.py: the clip to write, the one to copy, and whether to fail
+PROGRAM = '''
+import shutil, sys
+from pathlib import Path
+if sys.argv[3]:
+    sys.exit("network connection refused, timed out")
+print("stage: loading", "stage: generating 1/5", "take 1 (seed 7): clean", "stage: saving", sep=chr(10), flush=True)
+Path(sys.argv[1]).parent.mkdir(parents=True, exist_ok=True)
+shutil.copyfile(sys.argv[2], sys.argv[1])
+'''
 
 
-def run(argv, **more):
-    if "design_voice.py" not in str(argv[1]):
-        return real_run(argv, **more)
-    designs.append({"argv": argv[2:], "threads": more["env"].get("OMP_NUM_THREADS")})
-    if spoiled:
-        return subprocess.CompletedProcess(argv, 1, "", "network connection refused, timed out")
-    Path(argv[3]).parent.mkdir(parents=True, exist_ok=True)
-    Path(argv[3]).write_bytes((voices.paths.VOICES / "voxcpm2_en_ref.wav").read_bytes())
-    return subprocess.CompletedProcess(argv, 0, "", "")
+class Popen(subprocess.Popen):
+    def __init__(self, argv, **more):
+        if "design_voice.py" in str(argv[1]):
+            designs.append({"argv": argv[2:], "threads": more["env"].get("OMP_NUM_THREADS")})
+            argv = [sys.executable, "-c", PROGRAM, argv[3], str(voices.paths.VOICES / "voxcpm2_en_ref.wav"), "yes" if spoiled else ""]
+        super().__init__(argv, **more)
 
 
-subprocess.run = run
+subprocess.Popen = Popen
 
 
 def answer(r):
@@ -510,7 +672,7 @@ class RoutesTest(unittest.TestCase):
 
     def test_health_has_every_field_of_a_voice(self):
         self.assertEqual({"id": "doc-male", "label": "Documentary (Male)", "gender": "m", "depth": 0.65, "style": 1.0, "pace": 0.55,
-                          "default": True, "builtin": True, "custom": False, "rev": voices.rev(paths.VOICES / "voxcpm2_en_ref.wav")},
+                          "description": None, "default": True, "builtin": True, "custom": False, "rev": voices.rev(paths.VOICES / "voxcpm2_en_ref.wav")},
                          self.out["health"]["voices"]["en"][-1])
 
     def test_no_path_of_the_server_is_told(self):
@@ -533,6 +695,10 @@ class RoutesTest(unittest.TestCase):
         english = self.out["list"][1]["languages"]["en"]
         self.assertEqual(("doc-male", "voxcpm2", True), (english["default"], english["engine"], english["canDesign"]))
 
+    def test_the_list_says_what_designs_a_voice_and_about_how_long_it_takes(self):
+        told, english = self.out["list"][1], self.out["list"][1]["languages"]["en"]
+        self.assertEqual(("NVIDIA GeForce RTX 5080", "VoxCPM2", 45), (told["gpu"], english["designModel"], english["designEstimateSeconds"]))
+
     def test_every_route_needs_the_token(self):
         self.assertEqual([401] * 5, self.out["no_token"])
 
@@ -549,12 +715,12 @@ class RoutesTest(unittest.TestCase):
         status, voice = self.out["designed"][0], dict(self.out["designed"][1])
         self.assertRegex(voice.pop("id"), r"^custom-zia-rosa-[0-9a-f]{6}$")
         del voice["rev"]
-        self.assertEqual((200, {"label": "Zia Rosa", "gender": "f", "depth": 1.0, "style": 0.0, "pace": 0.5, "default": False,
+        self.assertEqual((200, {"label": "Zia Rosa", "gender": "f", "depth": 1.0, "style": 0.0, "pace": 0.5, "description": None, "default": False,
                                 "builtin": False, "custom": True}), (status, voice))
 
     def test_the_design_program_gets_the_description_and_the_seed(self):
         argv = self.out["designs"][0]["argv"]
-        self.assertEqual((voices.describe("f", 1, 0, 0.5), "7"), (argv[argv.index("--description") + 1], argv[argv.index("--seed") + 1]))
+        self.assertEqual([f"--description={voices.describe('f', 1, 0, 0.5)}", "--seed", "7"], argv[2:])
 
     def test_the_design_program_leaves_the_processor_alone(self):
         self.assertEqual("2", self.out["designs"][0]["threads"])
@@ -646,7 +812,7 @@ class RoutesTest(unittest.TestCase):
         self.assertEqual([400, 404], [self.out["delete_builtin"][0], self.out["delete_odd"]])
 
     def test_a_language_read_by_qwen_has_nothing_to_choose(self):
-        self.assertEqual({"default": "", "engine": "qwen3", "canDesign": False, "voices": []}, self.out["qwen"]["list"][1]["languages"]["en"])
+        self.assertEqual({"default": "", "engine": "qwen3", "canDesign": False, "designModel": None, "designEstimateSeconds": None, "voices": []}, self.out["qwen"]["list"][1]["languages"]["en"])
 
     def test_a_language_read_by_qwen_takes_no_voice(self):
         self.assertEqual([400, 400, {}], [self.out["qwen"]["design"][0], self.out["qwen"]["voice"][0], self.out["qwen"]["health"]])
@@ -669,6 +835,267 @@ class RoutesTest(unittest.TestCase):
         self.assertEqual([], [(m, s) for s in said for m in APP_UNREACHABLE_MARKS if m in s])
 
 
+# a voice in words, over both routes; what the graphics card is
+_WORDS = _SETUP + r"""
+import time, types
+
+import torch
+
+HEAD = {"Content-Type": "application/json"}
+
+
+def design(route="design", **body):
+    r = answer(phone.post("/v1/voices/" + route, content=json.dumps({"lang": "en", **body}), headers=HEAD))
+    while route == "design-jobs" and r[1].get("state") == "running":
+        time.sleep(0.01)
+        r = answer(phone.get("/v1/voices/design-jobs/" + r[1]["id"]))
+    return r
+
+
+def written(voice):
+    return json.loads((server.DATA / "voices" / "custom" / "voices.json").read_text(encoding="utf-8"))[voice["id"]]
+
+
+def estimate():
+    return phone.get("/v1/voices").json()["languages"]["en"]["designEstimateSeconds"]
+
+
+WORDS = "A warm,  old sailor (husky) with a story"
+out = {"made": {}, "cold": estimate(), "times": []}
+for route in ("design", "design-jobs"):
+    before = len(voices.read_design_timings(server.DATA, "voxcpm2", CARD))
+    made = out["made"][route] = {}
+    for name, more in {"words": {"description": WORDS}, "blank": {"description": WORDS, "label": " ", "gender": "", "depth": None},
+                       "named": {"description": WORDS, "label": "Old  Tom", "gender": "m", "pace": 0.2, "seed": 7},
+                       "sliders": {**SLIDERS, "seed": 7}, "empty": {**SLIDERS, "description": "  ", "seed": 7}}.items():
+        r = design(route, **more)
+        voice = r[1]["voice"] if route == "design-jobs" else r[1]
+        made[name] = {"status": r[0], "voice": voice, "written": written(voice), "argv": designs[-1]["argv"][2:]}
+    out["times"].append(len(voices.read_design_timings(server.DATA, "voxcpm2", CARD)) - before)
+out["warm"] = estimate()
+before = len(designs)
+out["bad"] = {route: {name: answer(phone.post("/v1/voices/" + route, content=json.dumps({"lang": "en", **body}), headers=HEAD)) for name, body in {
+    "long": {"description": "x" * 301}, "nothing_left": {"description": "(),"}, "number": {"description": 3}, "list": {"description": ["x"]},
+    "false": {**SLIDERS, "description": False}, "gender": {"description": WORDS, "gender": "x"}, "slider": {"description": WORDS, "depth": 1.1},
+    "nan": {"description": WORDS, "pace": float("nan")}, "text": {"description": WORDS, "style": "1"}, "label": {"description": WORDS, "label": "x" * 81},
+    "empty": {"description": ""}, "none": {"description": None}, "no_pace": {"gender": "f", "depth": 1, "style": 1}}.items()}
+    for route in ("design", "design-jobs")}
+out["bad_started"] = len(designs) - before
+spoiled["yes"] = 1
+before = voices.read_design_timings(server.DATA, "voxcpm2", CARD)
+out["failed"] = [design(description=WORDS)[0], design("design-jobs", description=WORDS)[1]["state"]]
+out["failed_times"] = voices.read_design_timings(server.DATA, "voxcpm2", CARD) == before
+spoiled.clear()
+with mock.patch.object(voices, "record_design_timing", side_effect=OSError("full")):
+    out["not_timed"] = [design(description=WORDS)[0], design("design-jobs", description=WORDS)[1]["state"]]
+server.gpu_share.write(server.GPU_SHARE_FILE, 50)
+design(description=WORDS)
+out["share"] = voices.read_design_timings(server.DATA, "voxcpm2", CARD)[-1]["share"]
+
+# the card, as torch says it
+card = types.SimpleNamespace(name=CARD, total_memory=16 * 1024 ** 3, multi_processor_count=84, major=12, minor=0)
+
+
+def hardware(available, **asked):
+    real_hardware.cache_clear()
+    with mock.patch.multiple(torch.cuda, is_available=lambda: available, device_count=lambda: 1), \
+            mock.patch.object(torch.cuda, "get_device_properties", **asked) as properties:
+        return [real_hardware(), real_hardware(), properties.call_count]
+
+
+out["card"] = hardware(True, return_value=card)
+out["no_card"] = [hardware(False)[0], hardware(True, side_effect=RuntimeError)[0], hardware(True, side_effect=AssertionError)[0]]
+print("RESULT " + json.dumps(out))
+"""
+
+
+@unittest.skipIf(MISSING, f"the app needs the server's Python environment (missing: {', '.join(MISSING)})")
+class WordsTest(unittest.TestCase):
+    """Each test looks at both routes: the one that waits for the voice and the one that does not."""
+
+    CLEAN = "A warm, old sailor, husky, with a story"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.out = run_in_a_home(_WORDS)
+        cls.made = list(cls.out["made"].values())
+
+    def test_a_voice_is_made_from_words_alone(self):
+        for made in self.made:
+            voice = made["words"]["voice"]
+            self.assertEqual((200, self.CLEAN, "Warm, old sailor, husky", None, None, None, None, True),
+                             (made["words"]["status"], *(voice[k] for k in ("description", "label", "gender", "depth", "style", "pace", "custom"))))
+
+    def test_the_design_program_gets_the_words(self):
+        self.assertEqual([f"--description={self.CLEAN}, clean studio recording"] * 2, [made["words"]["argv"][0] for made in self.made])
+
+    def test_only_what_was_said_is_written_down(self):
+        for made in self.made:
+            self.assertEqual({"label", "description", "lang", "seed"}, set(made["words"]["written"]))
+
+    def test_an_empty_gender_or_slider_counts_as_not_said(self):
+        for made in self.made:
+            self.assertEqual(set(made["words"]["written"]), set(made["blank"]["written"]))
+
+    def test_a_name_a_gender_and_a_slider_are_kept_beside_the_words(self):
+        for made in self.made:
+            self.assertEqual({"label": "Old Tom", "description": self.CLEAN, "gender": "m", "pace": 0.2, "lang": "en", "seed": 7}, made["named"]["written"])
+
+    def test_the_words_make_the_voice_and_not_the_sliders(self):
+        for made in self.made:
+            self.assertEqual(made["words"]["argv"][0], made["named"]["argv"][0])
+
+    def test_the_sliders_alone_work_as_before(self):
+        for made in self.made:
+            for name in ("sliders", "empty"):
+                self.assertEqual(({"label": "Warm Storyteller (Female)", "gender": "f", "depth": 1.0, "style": 0.0, "pace": 0.5, "lang": "en", "seed": 7},
+                                  None, f"--description={voices.describe('f', 1, 0, 0.5)}"),
+                                 (made[name]["written"], made[name]["voice"]["description"], made[name]["argv"][0]))
+
+    def test_words_that_do_not_fit_are_400_and_start_nothing(self):
+        said = {route: {name: r[0] for name, r in bad.items()} for route, bad in self.out["bad"].items()}
+        self.assertEqual(({route: dict.fromkeys(bad, 400) for route, bad in said.items()}, 0), (said, self.out["bad_started"]))
+
+    def test_no_error_holds_a_word_the_app_takes_for_an_unreachable_server(self):
+        said = [r[1]["detail"].lower() for bad in self.out["bad"].values() for r in bad.values()]
+        self.assertEqual([], [(m, s) for s in said for m in APP_UNREACHABLE_MARKS if m in s])
+
+    def test_each_voice_made_is_timed(self):
+        self.assertEqual([5, 3], self.out["times"])  # the last 8 are kept
+
+    def test_the_estimate_goes_by_the_card_then_by_the_last_designs(self):
+        self.assertEqual((45, 15), (self.out["cold"], self.out["warm"]))
+
+    def test_one_that_fails_is_not_timed(self):
+        self.assertEqual(([500, "failed"], True), (self.out["failed"], self.out["failed_times"]))
+
+    def test_a_time_that_cannot_be_written_down_does_not_spoil_the_voice(self):
+        self.assertEqual([200, "done"], self.out["not_timed"])
+
+    def test_a_time_is_written_down_with_the_share_of_the_card(self):
+        self.assertEqual(50, self.out["share"])
+
+    def test_the_card_is_asked_for_once(self):
+        card = {"gpu": "NVIDIA GeForce RTX 5080", "vramGb": 16.0, "smCount": 84, "computeCap": "12.0"}
+        self.assertEqual([card, card, 1], self.out["card"])
+
+    def test_no_card_is_no_error(self):
+        self.assertEqual([dict.fromkeys(("gpu", "vramGb", "smCount", "computeCap"))] * 3, self.out["no_card"])
+
+
+# the design program followed while it runs: a small one in its place, in a folder that stands for the repository
+_FOLLOW = r"""
+import json, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+from unittest import mock
+from raccontami_sync import app as server, narrate, paths
+
+real, started, lines = subprocess.Popen, [], []
+
+
+class Popen(real):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        started.append(self)
+
+
+START = "import sys, time; from pathlib import Path; clip = Path(sys.argv[2]); clip.write_bytes(b'RIFF')" + chr(10)
+PROGRAMS = {
+    # more errors than a pipe holds, and lines that are no stage
+    "works": '''sys.stderr.write("a warning" * 50_000)
+for line in ("stage: loading", "stage: dancing", "stage: generating", "stage: generating 1/5", "take 1 (seed 7): hiss", "stage: generating 2/5",
+             "stage: cleaning", "take cleaned: yes", "Voice saved", "stage: saving", sys.argv[3], sys.argv[4], sys.argv[5]):
+    print(line, flush=True)
+''',
+    "fails": 'print("take 1: bad", flush=True); sys.exit("network connection refused, timed out")',
+    "writes_nothing": "clip.unlink()",
+    "hangs": 'print("stage: loading", flush=True); time.sleep(60)',
+    "goes_quiet": 'import os; os.close(1); os.close(2); time.sleep(60)',
+}
+
+
+def follow(program, seconds=60, on_stage=True, words="--seed=9 (a) voice"):
+    stages, before = [], threading.active_count()
+    lines.clear()
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "tools").mkdir()
+        (Path(tmp) / "tools" / "design_voice.py").write_text(START + PROGRAMS[program], encoding="utf-8")
+        clip, result = Path(tmp) / "clip.wav", {}
+
+        def go():
+            try:
+                server._run_design("en", clip, words, 7, *([on_stage if callable(on_stage) else lambda *a: stages.append(a)] if on_stage else []))
+                result["answer"] = "made"
+            except server.HTTPException as e:
+                result["answer"] = [e.status_code, e.detail]
+            except ZeroDivisionError:
+                result["answer"] = "raised"
+
+        with mock.patch.object(paths, "REPO", Path(tmp)), mock.patch.object(narrate, "_voice_python", return_value=sys.executable), \
+                mock.patch.object(server, "DESIGN_SECONDS", seconds), mock.patch.object(subprocess, "Popen", Popen), \
+                mock.patch.object(server, "log", lines.append):
+            began, t = time.monotonic(), threading.Thread(target=go, daemon=True)
+            t.start()
+            t.join(30)
+        proc = started[-1]
+        return {**result, "stages": stages, "log": lines[:], "clip": clip.exists(), "slow": time.monotonic() - began > 25,
+                "left": [t.is_alive(), proc.poll() is None, not proc.stdout.closed, not proc.stderr.closed, threading.active_count() - before]}
+
+
+out = {name: follow(name, 1 if name in ("hangs", "goes_quiet") else 60) for name in PROGRAMS}
+out["unasked"] = follow("works", on_stage=None)
+out["raises"] = follow("hangs", on_stage=lambda *a: 1 / 0)
+with mock.patch.object(narrate, "_voice_python", return_value="no such program"), mock.patch.object(server, "log", lines.append):
+    try:
+        server._run_design("en", Path("no such clip.wav"), "words", 7)
+    except server.HTTPException as e:
+        out["missing"] = [e.status_code, e.detail]
+print("RESULT " + json.dumps(out))
+"""
+
+
+@unittest.skipIf(MISSING, f"the app needs the server's Python environment (missing: {', '.join(MISSING)})")
+class FollowTest(unittest.TestCase):
+    """The server while the design program runs."""
+
+    FAILED = [500, "The voice could not be made. Try again; the server's log says why."]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.out = run_in_a_home(_FOLLOW)
+
+    def test_every_stage_is_told_and_nothing_else(self):
+        self.assertEqual(("made", [["loading", None, None], ["generating", 1, 5], ["generating", 2, 5], ["cleaning", None, None], ["saving", None, None]]),
+                         (self.out["works"]["answer"], self.out["works"]["stages"]))
+
+    def test_how_clean_each_take_was_is_logged(self):
+        self.assertEqual(["  take 1 (seed 7): hiss", "  take cleaned: yes"], self.out["works"]["log"])
+
+    def test_nobody_has_to_ask_for_the_stages(self):
+        self.assertEqual("made", self.out["unasked"]["answer"])
+
+    def test_one_that_fails_or_writes_no_clip_is_500(self):
+        self.assertEqual([self.FAILED] * 3, [self.out["fails"]["answer"], self.out["writes_nothing"]["answer"], self.out["missing"]])
+
+    def test_the_log_says_why(self):
+        said = [self.out[name]["log"][-1].partition("designed: ")[2] for name in ("fails", "writes_nothing", "hangs")]
+        self.assertEqual(["network connection refused, timed out", "no clip was written", "stopped after 1 s"], said)
+
+    def test_one_that_takes_too_long_is_stopped(self):
+        for name in ("hangs", "goes_quiet"):
+            self.assertEqual((self.FAILED, False), (self.out[name]["answer"], self.out[name]["slow"]), name)
+
+    def test_one_that_fails_leaves_no_clip(self):
+        self.assertEqual([False] * 3, [self.out[name]["clip"] for name in ("fails", "hangs", "goes_quiet")])
+
+    def test_no_program_pipe_or_thread_is_left(self):
+        for name in ("works", "fails", "writes_nothing", "hangs", "goes_quiet", "raises"):
+            self.assertEqual([False, False, False, False, 0], self.out[name]["left"], name)
+
+    def test_an_error_of_the_one_who_is_told_stops_the_program(self):
+        self.assertEqual(("raised", False), (self.out["raises"]["answer"], self.out["raises"]["slow"]))
+
+
 # the ids of before, and the voices designed in the background: the same, with _run_design replaced by one that waits
 _JOBS = _SETUP + r"""
 import time, types
@@ -677,7 +1104,9 @@ waits, begun, fault = threading.Event(), threading.Event(), []
 BAD_WORDS = "network connection refused, timed out"
 
 
-def made(lang, clip, description, seed):
+def made(lang, clip, description, seed, on_stage=None):
+    if on_stage:
+        on_stage("generating", 2, 5)
     begun.set()
     waits.wait(20)
     if fault:
@@ -744,6 +1173,18 @@ def a_day(one_job):
 
 
 out = {"many": a_day(False), "one": a_day(True)}
+
+
+def view(**job):
+    job = {"state": "running", "stage": None, "estimateSeconds": 45, "_started_at": 100.0, "_ended_at": None, **job}
+    with mock.patch.object(server, "time", types.SimpleNamespace(monotonic=lambda: 110.9)):
+        seen = server._design_job_view(job)
+    return [seen["elapsedSeconds"], seen["etaSeconds"]]
+
+
+out["views"] = {"starting": view(), "generating": view(stage="generating"), "cleaning": view(stage="cleaning"), "saving": view(stage="saving"),
+                "nearly": view(estimateSeconds=12), "late": view(estimateSeconds=10), "unknown": view(estimateSeconds=None),
+                "done": view(state="done", _ended_at=105.0), "failed": view(state="failed", _ended_at=105.0)}
 with server.models.turn:
     out["turn_taken"] = [start(), server._designing.locked()]
 out["turn_after"] = taken()
@@ -807,11 +1248,31 @@ class DesignJobsTest(unittest.TestCase):
         for day, _ in self.days:
             status, job = day["started"][0], dict(day["started"][1])
             self.assertRegex(job.pop("id"), "^v[0-9a-f]{16}$")
-            self.assertEqual((200, {"state": "running", "voice": None, "error": None}), (status, job))
+            self.assertEqual((200, "running", None, None, None), (status, *(job[k] for k in ("state", "voice", "error", "stage"))))
 
     def test_it_is_followed_while_it_runs(self):
         for day, _ in self.days:
-            self.assertEqual(day["started"], day["running"])
+            status, job = day["running"]
+            self.assertEqual((200, day["started"][1]["id"], "running", None, None, "generating", 2, 5),
+                             (status, *(job[k] for k in ("id", "state", "voice", "error", "stage", "attempt", "maxAttempts"))))
+
+    def test_the_estimate_is_the_one_of_its_start(self):
+        # by the card at first, then by the designs of the first day, which took no time
+        self.assertEqual([[45] * 3, [15] * 3], [[day[when][1]["estimateSeconds"] for when in ("started", "running", "ended")] for day, _ in self.days])
+
+    def test_every_answer_has_the_same_fields_and_not_the_clocks(self):
+        fields = {"id", "state", "voice", "error", "stage", "attempt", "maxAttempts", "estimateSeconds", "elapsedSeconds", "etaSeconds"}
+        for day, _ in self.days:
+            self.assertEqual([fields] * 4, [set(job[1]) for job in (day["started"], day["running"], day["ended"], day["crash"]["job"])])
+
+    def test_one_that_ended_is_at_no_stage(self):
+        for day, _ in self.days:
+            for job, eta in ((day["ended"][1], 0), (day["crash"]["job"][1], None)):
+                self.assertEqual((None, None, None, eta), tuple(job[k] for k in ("stage", "attempt", "maxAttempts", "etaSeconds")))
+
+    def test_the_time_left_goes_by_the_stage_and_the_estimate(self):
+        self.assertEqual({"starting": [10, 35], "generating": [10, 35], "cleaning": [10, 5], "saving": [10, 2], "nearly": [10, 5], "late": [10, None],
+                          "unknown": [10, None], "done": [5, 0], "failed": [5, None]}, self.out["views"])
 
     def test_it_ends_with_the_voice(self):
         for day, _ in self.days:
@@ -937,6 +1398,32 @@ class DesignTest(unittest.TestCase):
         with mock.patch.dict(sys.modules, torch=self.seeds), mock.patch("builtins.print"), \
                 mock.patch.object(self.tool, "denoise_hiss", side_effect=denoised) as self.denoise:
             return self.tool.design(model, "en", "a voice", seed, **more)
+
+    def stages(self, *takes, denoised=lambda wav, sr: wav, argv=("--description=a voice",)):
+        """The "stage: " lines of the whole program, and the description it designs."""
+        said, made = [], {}
+        model = mock.Mock()
+        model.tts_model.sample_rate = self.tool.RATE
+        model.generate.side_effect = lambda text: (made.update(text=text), said.append("MADE"), next(left))[2]
+        left = iter(takes)
+        voxcpm = mock.Mock()
+        voxcpm.VoxCPM.from_pretrained.side_effect = lambda *a, **k: (said.append("LOADED"), model)[1]
+        with mock.patch.dict(sys.modules, torch=mock.Mock(), voxcpm=voxcpm), \
+                mock.patch("builtins.print", side_effect=lambda line, flush=False: said.append((line, flush))), \
+                mock.patch.object(self.tool.languages, "snapshot"), mock.patch.object(self.tool, "save", side_effect=lambda *a: said.append("SAVED")), \
+                mock.patch.object(self.tool, "denoise_hiss", side_effect=lambda *a: (said.append("CLEANED"), denoised(*a))[1]):
+            self.tool.main(["en", "out.wav", *argv, "--seed", "7", "--max-tries", "2"])
+        return [s if isinstance(s, str) else s[0] for s in said if isinstance(s, str) or (s[0].startswith("stage: ") and s[1])], made["text"]
+
+    def test_each_stage_is_said_before_it_begins(self):
+        self.assertEqual(["stage: loading", "LOADED", "stage: generating 1/2", "MADE", "stage: generating 2/2", "MADE", "stage: cleaning", "CLEANED",
+                          "stage: saving", "SAVED"], self.stages(self.take(-50), self.take(-50))[0])
+
+    def test_a_clean_take_has_no_stage_of_cleaning(self):
+        self.assertEqual(["stage: loading", "LOADED", "stage: generating 1/2", "MADE", "stage: saving", "SAVED"], self.stages(self.take(-90))[0])
+
+    def test_words_that_look_like_an_option_are_still_the_description(self):
+        self.assertIn("(--seed=5, a voice)", self.stages(self.take(-90), argv=("--description=--seed=5, a voice",))[1])
 
     def test_the_noise_in_the_pauses_is_measured(self):
         self.assertAlmostEqual(-60, self.tool.pause_floor_db(self.take(-60), self.tool.RATE), delta=1)

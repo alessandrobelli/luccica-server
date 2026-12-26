@@ -23,8 +23,10 @@ import math
 import os
 import re
 import secrets
+import statistics
 import subprocess
 import threading
+import unicodedata
 from pathlib import Path
 
 from . import languages, paths
@@ -32,7 +34,9 @@ from .jsonfile import read_json, write_json
 
 SAFE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,59}$")
 DEFAULTS = "default_voices.json"
-PUBLIC = ("id", "label", "gender", "depth", "style", "pace", "default", "builtin", "custom", "rev")  # what the app is told
+MAX_DESCRIPTION = 300  # characters of a voice described in words
+DESIGN_TIMINGS = "design_timings.json"  # in <data>/voices: how long the last designs took, by voice model and card
+PUBLIC = ("id", "label", "gender", "depth", "style", "pace", "description", "default", "builtin", "custom", "rev")  # what the app is told
 TRAITS = ("depth", "style", "pace")  # each from 0 to 1, or None when nobody said
 
 # the shipped voices, all made by VoxCPM2 itself (tools/design_voice.py), none of a real person.
@@ -112,6 +116,42 @@ def auto_label(gender: str, depth: float, style: float, pace: float) -> str:
     return f"{tone} {kind}{speed} ({'Male' if gender == 'm' else 'Female'})"
 
 
+def clean_description(text: str) -> str:
+    """A voice described in somebody's own words, as VoxCPM2 can be given it. Without brackets: tools/design_voice.py puts the
+    description in a pair of them, and one inside would end it early. ValueError when nothing is left, or too much."""
+    # no control characters or half characters either: they fit neither a command line nor a file
+    text = "".join(" " if unicodedata.category(c) in ("Cc", "Cs") else c for c in text)
+    text = " ".join(text.split()).replace("(", ",").replace(")", ",")
+    # one comma where several met, never longer than what was written
+    text = re.sub(r"\s*,[\s,]*", lambda m: ", " if len(m[0]) > 1 else ",", text).strip(", ")
+    if not text:
+        raise ValueError("a description in words")
+    if len(text) > MAX_DESCRIPTION:
+        raise ValueError(f"a description of at most {MAX_DESCRIPTION} characters")
+    return text
+
+
+def compose_description(description: str | None = None, gender: str | None = None, depth: float | None = None,
+                        style: float | None = None, pace: float | None = None) -> str:
+    """What VoxCPM2 is asked for: the voice in somebody's own words, or else the one of the sliders (describe)."""
+    if description and description.strip():
+        cleaned = clean_description(description)
+        said = cleaned.lower()
+        return cleaned if "studio recording" in said or "clean studio" in said else f"{cleaned}, {_SOUND}"
+    if gender is None or depth is None or style is None or pace is None:
+        raise ValueError("a description, or a gender with depth, style and pace")
+    return describe(gender, depth, style, pace)
+
+
+def label_from_description(description: str) -> str:
+    """The name of a described voice nobody named, from its first words: "Warm, elderly Scottish storyteller"."""
+    words = re.sub(r"^(?:an?|the)\s+", "", " ".join(description.split()), flags=re.IGNORECASE).split()[:4]
+    while words and len(" ".join(words)) > 40:
+        words.pop()
+    label = " ".join(words).strip(" ,.;:!?-")
+    return label[:1].upper() + label[1:] or "Custom Voice"
+
+
 def new_id(label: str) -> str:
     """An id for a designed voice: readable, and never one that exists."""
     slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")[:40].strip("-") or "voice"
@@ -168,6 +208,7 @@ def _entry(voice_id: str, clip: Path, info, builtin: bool = False, custom: bool 
     """A voice as the server keeps it: the public fields and "voice", its clip. [info] was written by hand, or
     by an older server: what does not fit counts as not said."""
     info = info if isinstance(info, dict) else {}
+    said = info.get("description")
 
     def trait(name):
         v = info.get(name)
@@ -175,7 +216,7 @@ def _entry(voice_id: str, clip: Path, info, builtin: bool = False, custom: bool 
 
     return {"id": voice_id, "label": str(info.get("label") or voice_id),
             "gender": info.get("gender") if info.get("gender") in ("f", "m") else None,
-            **{t: trait(t) for t in TRAITS},
+            **{t: trait(t) for t in TRAITS}, "description": said.strip() if isinstance(said, str) and said.strip() else None,
             "default": False, "builtin": builtin, "custom": custom, "rev": rev(clip), "voice": str(clip)}
 
 
@@ -307,6 +348,88 @@ def delete_custom(data: Path, voice_id: str) -> bool:
     for f in _preview_files(data, voice_id):
         f.unlink(missing_ok=True)
     return True
+
+
+# ---------------------------------------------------------------- how long a design takes
+
+# seconds for a design at the whole card, by a part of the card's name: the first that fits, so "5070 ti" is before "5070"
+_CARDS = (
+    (45, ("5090", "5080", "4090", "h100", "h200", "b100", "b200", "pro 6000", "6000 ada")),
+    (60, ("5070 ti", "5070", "4080", "4070 ti", "3090", "a100", "l40", "a6000", "5000 ada")),
+    (80, ("4070", "4060 ti", "3080", "3070", "5060", "a5000", "a4000", "l4")),
+    (115, ("4060", "3060", "3050", "2080", "2070", "2060", "1660", "t4")),
+)
+_NO_CARD = 240
+_ESTIMATES = (15, 290)  # what is said at least and at most; a design is stopped after 300 (app.DESIGN_SECONDS)
+_TIMINGS_KEPT = 8
+
+
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _valid_timings(entries) -> list[dict]:
+    """The entries that say how long a design took; the file may be damaged, or changed by hand."""
+    return [e for e in entries if isinstance(e, dict) and _is_number(e.get("seconds")) and e["seconds"] > 0] \
+        if isinstance(entries, list) else []
+
+
+def _timings_file(data: Path) -> Path:
+    return Path(data) / "voices" / DESIGN_TIMINGS
+
+
+def _timings_key(engine: str, gpu: str | None) -> str:
+    return f"{engine}|{gpu or 'cpu'}"
+
+
+def record_design_timing(data: Path, engine: str, gpu: str | None, seconds: float, gpu_share: int = 100) -> None:
+    """Writes down how long a design took on this card, for the next estimate. The last 8 are kept."""
+    file, key = _timings_file(data), _timings_key(engine, gpu)
+    entry = {"seconds": round(max(5.0, min(600.0, float(seconds))), 1), "share": int(gpu_share)}
+    with _changing:
+        known = read_json(file)
+        known = known if isinstance(known, dict) else {}
+        file.parent.mkdir(parents=True, exist_ok=True)
+        write_json(file, {**known, key: [*_valid_timings(known.get(key)), entry][-_TIMINGS_KEPT:]})
+
+
+def read_design_timings(data: Path, engine: str, gpu: str | None) -> list[dict]:
+    """How long the last designs on this card took, oldest first."""
+    with _changing:  # Windows does not replace a file that is being read
+        known = read_json(_timings_file(data))
+    return _valid_timings(known.get(_timings_key(engine, gpu))) if isinstance(known, dict) else []
+
+
+def _share_factor(share) -> float:
+    """How much longer a design takes with a share of the card (gpu_share.py) than with all of it."""
+    return (100.0 / max(25, min(100, int(share) if _is_number(share) else 100))) ** 0.6
+
+
+def _cold_estimate(gpu: str | None, vram_gb: float | None, sm_count: int | None) -> int:
+    """Seconds for a design at the whole card on a computer that has made none yet."""
+    if gpu is None:
+        return _NO_CARD
+    name = gpu.lower()
+    for seconds, cards in _CARDS:
+        if any(card in name for card in cards):
+            return seconds
+    # a card not in the list: by its size, or by its memory when that is not known
+    size, steps = (vram_gb or 0, (16, 12)) if sm_count is None else (sm_count, (75, 45))
+    return 50 if size >= steps[0] else 75 if size >= steps[1] else 115
+
+
+def estimate_design_seconds(engine: str, gpu: str | None = None, vram_gb: float | None = None, sm_count: int | None = None,
+                            gpu_share: int = 100, one_job: bool = False, history: list[dict] | None = None) -> int | None:
+    """About how many seconds a design takes: by the last ones on this card ([history]) when there are any, else by what
+    the card is. None for a voice model that designs no voices."""
+    if engine != "voxcpm2":
+        return None
+    known = [e["seconds"] / _share_factor(e.get("share", 100)) for e in _valid_timings(history)]
+    if known:
+        seconds = statistics.median(known) * _share_factor(gpu_share)
+    else:  # with one job at a time Whisper leaves the card first
+        seconds = _cold_estimate(gpu, vram_gb, sm_count) * _share_factor(gpu_share) + (5 if one_job else 0)
+    return int(round(min(_ESTIMATES[1], max(_ESTIMATES[0], seconds))))
 
 
 # ---------------------------------------------------------------- a sample to listen to

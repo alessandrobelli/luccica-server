@@ -6,7 +6,7 @@ Run with the Python of the VoxCPM2 environment (<home>/tts/env-a) on a computer 
 
   python tools/design_voice.py en <out.wav> --description "A warm, clear adult female voice" [--seed 1]
 
-The server runs it for POST /v1/voices/design; the shipped voices in voices/presets were made with it too.
+The server runs it for POST /v1/voices/design and design-jobs, and reads the "stage: " lines to say how far it is; the shipped voices in voices/presets were made with it too.
 """
 
 from __future__ import annotations
@@ -190,6 +190,7 @@ def design(model, lang: str, description: str, seed: int | None = None, max_trie
     for i in range(max(1, max_tries)):
         if best is not None and time.monotonic() - began > LAST_TRY:
             break
+        print(f"stage: generating {i + 1}/{max(1, max_tries)}", flush=True)
         torch.manual_seed(first + i)
         try:
             # a description in brackets before the text makes VoxCPM2 design the voice (no sample to copy)
@@ -215,6 +216,7 @@ def design(model, lang: str, description: str, seed: int | None = None, max_trie
     worst = _pauses_db(wav)[1]
     if floor <= max_floor_db and worst <= max_floor_db + WORST_DB:  # only its length or loudness is off
         return best
+    print("stage: cleaning", flush=True)
     cleaned = clean(wav)
     if cleaned is wav:
         print("take kept as it was: taking its hiss out did not help", flush=True)
@@ -238,9 +240,11 @@ def main(argv=None) -> int:
     from voxcpm import VoxCPM
 
     torch.set_num_threads(2)
+    print("stage: loading", flush=True)
     # not compiled (optimize): that takes minutes and pays off over a book, not over one sentence somebody waits for
     model = VoxCPM.from_pretrained(languages.snapshot("openbmb/VoxCPM2"), load_denoiser=False, optimize=False)
     wav, seed, floor = design(model, args.lang, args.description, args.seed, args.max_tries, args.max_floor_db)
+    print("stage: saving", flush=True)
     save(wav, Path(args.out))
     print(f"Voice saved: {args.out} ({len(wav) / RATE:.1f} s, seed {seed}, pauses at {floor:.1f} dBFS)", flush=True)
     return 0
