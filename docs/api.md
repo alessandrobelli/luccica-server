@@ -201,19 +201,28 @@ language it speaks; a language read by Qwen3-TTS has one voice and nothing to ch
 
 The order in `/v1/voices` is: the default, the built-in voices, the designed ones, the language's own clips. `/v1/health`
 has the same order with the default moved to the end. The built-in ones are
-`bbc-male` (English's default), `bbc-female`, `deep-male`, `normal-male`, `warm-female` and `normal-female` for every
+`doc-male` (English's default), `doc-female`, `deep-male`, `normal-male`, `warm-female` and `normal-female` for every
 language, and `it-default` for Italian. Another language's own narrator is `<lang>-default`, and so is the clip that
 the user's `voices.json` gives a language.
 
-- `GET /v1/voices` → `{"languages": {"en": {"default": "bbc-male", "engine": "voxcpm2", "canDesign": true, "voices": [<voice>, ...]}, ...}}`.
+- `GET /v1/voices` → `{"languages": {"en": {"default": "doc-male", "engine": "voxcpm2", "canDesign": true, "voices": [<voice>, ...]}, ...}}`.
   With `engine` `qwen3`: `default` is `""`, `canDesign` false and `voices` empty.
 - `GET /v1/voices/{id}/sample[?lang=it]` → `audio/mp4` (AAC, 48 kHz mono), about ten seconds. `lang` says which voice is
   meant when two languages have one with the same id. `404`: no such voice. `500`: it could not be made.
 - `POST /v1/voices/design` with `{"lang", "gender", "depth", "style", "pace", "label"?, "seed"?}` → the new voice. The
-  answer comes when the voice is made: one to three minutes on a fast graphics card (a take with a hiss is made again),
-  at most 5 minutes, so wait that long for it. `lang` is the language of the sample it reads; every language gets the
-  voice. `label` (at most 80 characters) is made from the other fields when left out. `400`: a field does not fit, or the language has one voice only. `409`: VoxCPM2
-  is not installed, a job is running, or another voice is being designed. `500`: it could not be made.
+  answer comes when the voice is made: one to three minutes on a fast graphics card (a take with a hiss is made again,
+  and when none is clean ffmpeg's `afftdn` filter takes the noise out of the best one), at most 5 minutes, so wait that
+  long for it. A phone may drop the request when its screen locks: use `design-jobs` below there. `lang` is the language
+  of the sample it reads; every language gets the voice. `label` (at most 80 characters) is made from the other fields
+  when left out. `400`: a field does not fit, or the language has one voice only. `409`: VoxCPM2 is not installed, a job
+  is running, or another voice is being designed. `500`: it could not be made.
+- `POST /v1/voices/design-jobs` with the same body → at once
+  `{"id": "v0123456789abcdef", "state": "running", "voice": null, "error": null}`; the voice is made in the background.
+  The same `400` and `409`, before anything is started. `500`: it could not be started. An older server
+  answers `405` (`404` without `voiceChoice`): use `POST /v1/voices/design` there.
+- `GET /v1/voices/design-jobs/{id}` → the same object. `state` `running`: ask again in a few seconds. `done`: `voice` is
+  the new voice. `failed`: `error` is a sentence to show. `404`: no such job. The server remembers the last 50 that ended,
+  and none after a restart: look for the voice in `/v1/voices` then.
 - `PUT /v1/voices/default` with `{"lang", "voice"}` → `{"lang", "default", "label"}`: the voice of the narrations that name
   none, for every phone. `voice` `""` goes back to the built-in one. `400`: the language has nothing to choose, or not this
   voice. Narrations already sent, finished or waiting, keep the voice they were sent with; a book sent again without

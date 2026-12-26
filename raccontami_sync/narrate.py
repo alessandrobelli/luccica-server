@@ -109,6 +109,7 @@ def voice_named(data: Path, lang: str, voice_id: str | None) -> dict | None:
     base = _base_voices(data).get(lang, {})
     if not voice_id or base.get("engine") != "voxcpm2":
         return None
+    voice_id = voiceshelf.canonical_id(voice_id)
     if voice_id == voiceshelf.base_id(data, lang, base):
         return base
     found = voiceshelf.by_id(data, lang, base).get(voice_id)
@@ -332,6 +333,17 @@ def last_release(job: Path) -> int:
     return max(numbers, default=0)
 
 
+def _follow_renamed_clips(plan: dict) -> bool:
+    """Points the plan of a narration begun before a shipped clip was renamed to where the clip is now, so it can be
+    resumed. Whether anything changed."""
+    changed = False
+    for clips in (plan["voice"], plan.get("voices") or {}):
+        for k, clip in clips.items():
+            if isinstance(clip, str) and (now := voiceshelf.renamed_clip(clip)) != clip:
+                clips[k], changed = now, True
+    return changed
+
+
 def run(models: Models, job: Path, data: Path, progress: Progress, stop=lambda: False,
         on_release=lambda info: None, note=lambda msg: None) -> Result:
     """Narrates, aligns each piece as soon as it is spoken, and publishes the finished
@@ -344,12 +356,15 @@ def run(models: Models, job: Path, data: Path, progress: Progress, stop=lambda: 
     plan_file = job / "plan.json"
     if plan_file.exists():
         plan = json.loads(plan_file.read_text(encoding="utf-8"))
+        if _follow_renamed_clips(plan):  # the worker reads the plan from the file
+            write_json(plan_file, plan)
     else:
         # the cast is settled here, with the plan: a narration that is resumed keeps its voices
         library = voice_library(data, lang)
         # settled when the text was sent (app.create_narration); a text sent before that was so gets the default of now
         voice = voice_named(data, lang, meta.get("voice")) or voice
-        cast = {name: v for name, v in (meta.get("cast") or {}).items() if v in library}
+        cast = {name: voiceshelf.canonical_id(v) for name, v in (meta.get("cast") or {}).items()}
+        cast = {name: v for name, v in cast.items() if v in library}
         plan = {"voice": voice, "voices": {v: library[v]["voice"] for v in sorted(set(cast.values()))},
                 "pieces": plan_pieces(tokens, meta["paragraphs"], meta.get("start", 0), meta.get("silent", ()),
                                       meta.get("narrators") or (), cast)}

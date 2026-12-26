@@ -1,15 +1,15 @@
 {
- "bbc-male": {
+ "doc-male": {
   "file": "voxcpm2_en_ref.wav",
-  "label": "BBC Documentary (Male)",
+  "label": "Documentary (Male)",
   "gender": "m",
   "depth": 0.65,
   "style": 1.0,
   "pace": 0.55
  },
- "bbc-female": {
-  "file": "presets/bbc-female.wav",
-  "label": "BBC Documentary (Female)",
+ "doc-female": {
+  "file": "presets/doc-female.wav",
+  "label": "Documentary (Female)",
   "gender": "f",
   "depth": 0.5,
   "style": 1.0,

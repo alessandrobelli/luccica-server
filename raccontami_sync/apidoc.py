@@ -60,7 +60,7 @@ class Voice(_Doc):
     pace: Optional[float] = Field(None, description="From 0 (unhurried) to 1 (brisk). Null when nobody said.")
     default: bool = Field(False, description="The one voice that reads the language when a narration names none.")
     builtin: bool = Field(False, description="It comes with the server.")
-    custom: bool = Field(False, description="It was designed with `POST /v1/voices/design`, and can be deleted.")
+    custom: bool = Field(False, description="It was designed with `POST /v1/voices/design` or `POST /v1/voices/design-jobs`, and can be deleted.")
     rev: Optional[str] = Field(None, description="Eight characters that change when the voice's clip does: a sample kept under "
                                                  "another `rev` is out of date. Empty when the clip cannot be read.")
 
@@ -68,7 +68,7 @@ class Voice(_Doc):
 class LanguageVoices(_Doc):
     default: str = Field(description="The id of the voice with `default`; empty when the language has no voices to choose from.")
     engine: str = Field(description="The voice model that reads the language: `voxcpm2` has voices to choose from, `qwen3` has one.")
-    canDesign: bool = Field(description="Whether `POST /v1/voices/design` takes this language.")
+    canDesign: bool = Field(description="Whether `POST /v1/voices/design` and `POST /v1/voices/design-jobs` take this language.")
     voices: list[Voice] = Field(description="The default first, then those of the server, the designed ones and the language's own clips.")
 
 
@@ -85,6 +85,14 @@ class DesignVoice(_Doc):
     pace: float = Field(ge=0, le=1, description="See Voice.", examples=[0.5])
     label: Optional[str] = Field(None, max_length=80, description="Its name. Left out or empty: one made from the other fields.")
     seed: Optional[int] = Field(None, ge=0, lt=2 ** 32, description="The same seed and fields give the same voice. Left out: a new voice each time.")
+
+
+class VoiceDesignJob(_Doc):
+    id: str = Field(description="The job's id, for `GET /v1/voices/design-jobs/{job_id}`.")
+    state: Literal["running", "done", "failed"]
+    voice: Optional[Voice] = Field(None, description="The new voice, once `state` is `done`; null until then.")
+    error: Optional[str] = Field(None, description="Why there is no voice, in a sentence that can be shown to the reader, when `state` is "
+                                                   "`failed`; null otherwise.")
 
 
 class SetDefaultVoice(_Doc):
@@ -192,7 +200,7 @@ class Narration(_Doc):
     voice: Optional[str] = Field(
         None, max_length=60, description="The id of the voice that reads it, from `voices` in `GET /v1/health`: also the parts of narrators "
                                          "without one in `cast`. Left out or empty: the language's default. Part of the job's id. Needs "
-                                         "`voiceChoice` in `capabilities`: an older server ignores it.", examples=["bbc-female"])
+                                         "`voiceChoice` in `capabilities`: an older server ignores it.", examples=["doc-female"])
     title: Optional[str] = Field(None, description="Shown on the server's page. Not part of the job's id.")
     device: Optional[str] = Field(None, description="Shown on the server's page. Not part of the job's id.")
 
@@ -443,7 +451,7 @@ NEVER_NULL = ("SyncMeta", "Narration", "PositionIn", "RemoveLanguage", "AddLangu
               "NoteItem", "PutBookNotes", "BookGroupItem", "DesignVoice")
 SERVERS = [{"url": "https://192.168.1.20:8765", "description": "An example: the address in the server's window"}]
 
-MODELS = [Error, Hello, Voice, LanguageVoices, VoicesResponse, DesignVoice, SetDefaultVoice, DefaultVoiceAnswer, DeletedVoice, LibrarySize, Health, Partial, Job, SyncMeta, SyncUpload, Narration, AudioGap, TextGap, Correction,
+MODELS = [Error, Hello, Voice, LanguageVoices, VoicesResponse, DesignVoice, VoiceDesignJob, SetDefaultVoice, DefaultVoiceAnswer, DeletedVoice, LibrarySize, Health, Partial, Job, SyncMeta, SyncUpload, Narration, AudioGap, TextGap, Correction,
           SyncFile, PositionIn, Place, Position, Positions,
           StoredFile, StoryAudio, StoryFiles, Story, StoryWithPosition, Mark, Shelf, KeptStory, GoneStory, FileSource,
           NoteItem, DeletedNoteItem, NotesSummary, NotesList, BookNotes, PutBookNotes, DeletedNotes,

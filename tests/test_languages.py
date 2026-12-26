@@ -66,7 +66,7 @@ class VoiceChoiceTest(unittest.TestCase):
 
     def test_the_english_narrator_is_the_shipped_documentary_voice(self):
         cfg = languages.voice_config("en", "voxcpm2", python="py.exe")
-        self.assertEqual(("BBC Documentary (Male)", str(languages.SAMPLES_DIR / "voxcpm2_en_ref.wav")), (cfg["label"], cfg["voice"]))
+        self.assertEqual(("Documentary (Male)", str(languages.SAMPLES_DIR / "voxcpm2_en_ref.wav")), (cfg["label"], cfg["voice"]))
 
     def test_the_voice_config_tells_qwen_the_language(self):
         cfg = languages.voice_config("es", "qwen3", python="py.exe")

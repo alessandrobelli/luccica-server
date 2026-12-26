@@ -4,7 +4,7 @@ Each voice is a clip of a few seconds that VoxCPM2 copies, in any language it sp
 
   <repo>/voices/presets/*.wav, voices/voxcpm2_en_ref.wav   the shipped voices (PRESETS), for every language
   <repo>/voices/voxcpm2_it_ref.wav, <data>/narrators/      a language's own narrator, for that language
-  <data>/voices/custom/                                    designed from the app (POST /v1/voices/design), every language
+  <data>/voices/custom/                                    designed from the app (POST /v1/voices/design and design-jobs), every language
   <repo>/voices/<lang>/, <data>/voices/<lang>/             clips somebody put there, for that language
 
 A voices.json beside the clips may say more about each. <data>/default_voices.json holds the voice chosen for a
@@ -38,9 +38,9 @@ TRAITS = ("depth", "style", "pace")  # each from 0 to 1, or None when nobody sai
 # the shipped voices, all made by VoxCPM2 itself (tools/design_voice.py), none of a real person.
 # voices/presets/voices.json says the same beside the clips
 PRESETS = {
-    "bbc-male": {"file": "voxcpm2_en_ref.wav", "label": "BBC Documentary (Male)", "gender": "m",
+    "doc-male": {"file": "voxcpm2_en_ref.wav", "label": "Documentary (Male)", "gender": "m",
                  "depth": 0.65, "style": 1.0, "pace": 0.55},
-    "bbc-female": {"file": "presets/bbc-female.wav", "label": "BBC Documentary (Female)", "gender": "f",
+    "doc-female": {"file": "presets/doc-female.wav", "label": "Documentary (Female)", "gender": "f",
                    "depth": 0.50, "style": 1.0, "pace": 0.55},
     "deep-male": {"file": "presets/deep-male.wav", "label": "Deep Narrator (Male)", "gender": "m",
                   "depth": 0.95, "style": 0.35, "pace": 0.35},
@@ -54,9 +54,16 @@ PRESETS = {
                    "depth": 0.50, "style": 0.25, "pace": 0.45},
 }
 OWN = {"it-default": "it"}  # a preset for one language only
+# ids of before -> the voice now: apps, default_voices.json and jobs may still say them
+LEGACY_IDS = {"bbc-male": "doc-male", "bbc-female": "doc-female"}
 
 _changing = threading.Lock()  # the two JSON files are read, changed and written back
 _encoding = threading.Lock()
+
+
+def canonical_id(voice_id: str) -> str:
+    """The id a voice has now, for one that may be from before it was renamed."""
+    return LEGACY_IDS.get(voice_id, voice_id)
 
 
 # ---------------------------------------------------------------- a voice in words
@@ -71,7 +78,7 @@ _DEPTH = {"m": ("A bright, clear adult male tenor voice", "A natural, grounded a
           "f": ("A clear, bright, crisp adult female voice", "A natural, poised, clear adult female voice",
                 "A warm, rich, grounded adult female alto voice with clear resonance")}
 _STYLE = ("a warm audiobook storyteller", "an articulate, engaging narrator",
-          "a refined British BBC documentary commentator with crisp diction and calm poise")
+          "a refined British documentary commentator with crisp diction and calm poise")
 _PACE = ("at an unhurried, deliberate pace", "at a steady, measured, easy-to-follow pace", "at a crisp, alert, lively pace")
 _SOUND = "clean studio recording"  # without it some voices come with a hiss, which every narration then copies
 
@@ -116,7 +123,7 @@ def new_id(label: str) -> str:
 def read_defaults(data: Path) -> dict[str, str]:
     """Language -> the voice chosen for it. A language that keeps its built-in voice is not in it."""
     found = read_json(Path(data) / DEFAULTS)
-    return {k: v for k, v in found.items() if isinstance(v, str) and v} if isinstance(found, dict) else {}
+    return {k: canonical_id(v) for k, v in found.items() if isinstance(v, str) and v} if isinstance(found, dict) else {}
 
 
 def write_default(data: Path, lang: str, voice_id: str) -> None:
@@ -125,12 +132,12 @@ def write_default(data: Path, lang: str, voice_id: str) -> None:
         chosen = read_defaults(data)
         chosen.pop(lang, None)
         if voice_id:
-            chosen[lang] = voice_id
+            chosen[lang] = canonical_id(voice_id)
         write_json(Path(data) / DEFAULTS, chosen)
 
 
 def builtin_default_id(lang: str) -> str:
-    return "bbc-male" if lang == "en" else f"{lang}-default"
+    return "doc-male" if lang == "en" else f"{lang}-default"
 
 
 def default_label(lang: str) -> str:
@@ -249,6 +256,13 @@ def by_id(data: Path, lang: str | None = None, base_voice: dict | None = None) -
     return found
 
 
+def renamed_clip(clip: str) -> str:
+    """Where a shipped clip is now, for a path written down before it was renamed; [clip] itself otherwise."""
+    old = Path(clip)
+    now = PRESETS.get(LEGACY_IDS.get(old.stem, ""))
+    return str(paths.VOICES / now["file"]) if now and old.parent == paths.VOICES / "presets" and not old.exists() else clip
+
+
 def public(voice: dict) -> dict:
     return {k: voice[k] for k in PUBLIC}
 
@@ -257,7 +271,7 @@ def public(voice: dict) -> dict:
 
 def custom_clip(data: Path, voice_id: str) -> Path:
     """Where the clip of a designed voice goes. ValueError for an id that is not safe as a file name."""
-    if not SAFE_ID.match(voice_id) or voice_id in PRESETS:
+    if not SAFE_ID.match(voice_id) or voice_id in PRESETS or voice_id in LEGACY_IDS:
         raise ValueError("not the id of a designed voice")
     return _custom_folder(data) / f"{voice_id}.wav"
 

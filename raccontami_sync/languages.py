@@ -240,7 +240,7 @@ def voice_config(lang: str, voice: str, python: str, data: Path | None = None) -
     sample = shipped if shipped.exists() or data is None else Path(data) / "narrators" / f"voxcpm2_{lang}_ref.wav"
     # the label is part of a narration's id: another one would narrate every finished book again
     return {"engine": "voxcpm2", "python": python, "voice": str(sample),
-            "label": "BBC Documentary (Male)" if lang == "en" else f"VoxCPM2 ({LANGUAGES[lang]['name']} narrator)"}
+            "label": "Documentary (Male)" if lang == "en" else f"VoxCPM2 ({LANGUAGES[lang]['name']} narrator)"}
 
 
 def voice_table(langs, installed, python_of, samples: set[str] | None = None, data: Path | None = None) -> dict:

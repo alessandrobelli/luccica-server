@@ -794,7 +794,7 @@
           "Voices"
         ],
         "summary": "Design a voice",
-        "description": "Makes a voice from a gender and three sliders, and answers when it is there: one to a few minutes, by\nthe graphics card. It can then read every language that has voices to choose from.",
+        "description": "Makes a voice from a gender and three sliders, and answers when it is there: one to a few minutes, by\nthe graphics card. It can then read every language that has voices to choose from. A phone that may lock its\nscreen meanwhile uses `POST /v1/voices/design-jobs`.",
         "operationId": "design_voice",
         "requestBody": {
           "required": true,
@@ -869,6 +869,151 @@
           },
           "413": {
             "description": "The request is too large (`too large`): 4 GB for an audiobook, 16 MB for a book's notes, 64 MB for the rest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/voices/design-jobs": {
+      "post": {
+        "tags": [
+          "Voices"
+        ],
+        "summary": "Design a voice in the background",
+        "description": "The same as `POST /v1/voices/design`, but it answers at once: ask `GET /v1/voices/design-jobs/{job_id}` every\nfew seconds until `state` is no longer `running`.",
+        "operationId": "start_voice_design",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DesignVoice"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceDesignJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body does not fit, or the language has no voices to design",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not now: see the detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The work could not be started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request is too large (`too large`): 4 GB for an audiobook, 16 MB for a book's notes, 64 MB for the rest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/voices/design-jobs/{job_id}": {
+      "get": {
+        "tags": [
+          "Voices"
+        ],
+        "summary": "Follow the design of a voice",
+        "description": "The last 50 that ended are kept, until the server is restarted.",
+        "operationId": "voice_design_job",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceDesignJob"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server does not have this voice design job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -3111,7 +3256,7 @@
           },
           "custom": {
             "default": false,
-            "description": "It was designed with `POST /v1/voices/design`, and can be deleted.",
+            "description": "It was designed with `POST /v1/voices/design` or `POST /v1/voices/design-jobs`, and can be deleted.",
             "type": "boolean"
           },
           "rev": {
@@ -3145,7 +3290,7 @@
             "type": "string"
           },
           "canDesign": {
-            "description": "Whether `POST /v1/voices/design` takes this language.",
+            "description": "Whether `POST /v1/voices/design` and `POST /v1/voices/design-jobs` take this language.",
             "type": "boolean"
           },
           "voices": {
@@ -3244,6 +3389,52 @@
           "pace"
         ],
         "title": "DesignVoice",
+        "type": "object"
+      },
+      "VoiceDesignJob": {
+        "properties": {
+          "id": {
+            "description": "The job's id, for `GET /v1/voices/design-jobs/{job_id}`.",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "done",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "voice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Voice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The new voice, once `state` is `done`; null until then."
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Why there is no voice, in a sentence that can be shown to the reader, when `state` is `failed`; null otherwise."
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ],
+        "title": "VoiceDesignJob",
         "type": "object"
       },
       "SetDefaultVoice": {
@@ -3750,7 +3941,7 @@
           "voice": {
             "description": "The id of the voice that reads it, from `voices` in `GET /v1/health`: also the parts of narrators without one in `cast`. Left out or empty: the language's default. Part of the job's id. Needs `voiceChoice` in `capabilities`: an older server ignores it.",
             "examples": [
-              "bbc-female"
+              "doc-female"
             ],
             "maxLength": 60,
             "type": "string"

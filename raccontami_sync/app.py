@@ -827,11 +827,12 @@ def create_narration(body: dict = Body(...)):
         cast = body.get("cast", {})
         assert isinstance(cast, dict) and len(cast) <= 200
         assert all(isinstance(k, str) and isinstance(v, str) and 0 < len(v) <= 60 for k, v in cast.items())
-        cast = dict(sorted(cast.items()))
+        cast = {k: voiceshelf.canonical_id(v) for k, v in sorted(cast.items())}
         if not cast or not narrators:  # one voice for everything
             narrators, cast = [], {}
         voice_id = body.get("voice", "")  # who reads it, instead of the language's default
         assert isinstance(voice_id, str) and len(voice_id) <= 60
+        voice_id = voiceshelf.canonical_id(voice_id)
     except Exception:
         raise HTTPException(status_code=400, detail="body must be JSON with lang, a non-empty tokens list, paragraphs, "
                                                     "and optional start, silent, narrators, cast and voice")
@@ -890,6 +891,10 @@ def create_narration(body: dict = Body(...)):
 _designing = threading.Lock()  # one voice at a time: it takes the graphics card
 DESIGN_SECONDS = 5 * 60  # one that takes longer is stuck: a fast card needs up to three minutes, when no take is clean
 NO_SUCH_VOICE = "The server does not have this voice."
+DESIGN_FAILED = "The voice could not be made. Try again; the server's log says why."
+_design_jobs: dict[str, dict] = {}  # the voices designed in the background, by job, oldest first; gone with the server
+_design_jobs_lock = threading.Lock()
+DESIGN_JOBS_KEPT = 50  # of those that ended
 
 
 def _design_language(lang) -> None:
@@ -936,6 +941,7 @@ def voice_sample(voice_id: str, lang: str = ""):
     have one with the same id."""
     from fastapi.responses import FileResponse
 
+    voice_id = voiceshelf.canonical_id(voice_id)
     # looked up among the voices there are: no path is made from what was sent
     voice = (narrate.voice_library(DATA, lang) if lang else voiceshelf.by_id(DATA)).get(voice_id)
     if voice is None or not Path(voice["voice"]).is_file():
@@ -976,33 +982,126 @@ def _design_fields(body: dict) -> tuple[str, dict, str, int]:
                                                   409: "Not now: see the detail", 500: "The voice could not be made"}))
 def design_voice(body: dict = Body(...)):
     """Makes a voice from a gender and three sliders, and answers when it is there: one to a few minutes, by
-    the graphics card. It can then read every language that has voices to choose from."""
+    the graphics card. It can then read every language that has voices to choose from. A phone that may lock its
+    screen meanwhile uses `POST /v1/voices/design-jobs`."""
+    wanted = _design_wanted(body)
+    give_back = _take_card_for_design()
+    try:
+        return _make_voice(voiceshelf.new_id(wanted["label"]), **wanted)
+    finally:
+        give_back()
+
+
+@app.post("/v1/voices/design-jobs", dependencies=[Depends(auth)], tags=["Voices"], summary="Design a voice in the background",
+          openapi_extra=apidoc.body(apidoc.DesignVoice),
+          responses=apidoc.answers(apidoc.VoiceDesignJob, {400: "The body does not fit, or the language has no voices to design",
+                                                           409: "Not now: see the detail", 500: "The work could not be started"}))
+def start_voice_design(body: dict = Body(...)):
+    """The same as `POST /v1/voices/design`, but it answers at once: ask `GET /v1/voices/design-jobs/{job_id}` every
+    few seconds until `state` is no longer `running`."""
+    wanted = _design_wanted(body)
+    give_back = _take_card_for_design()
+    job_id = "v" + secrets.token_hex(8)
+    job = {"id": job_id, "state": "running", "voice": None, "error": None}
+    try:
+        voice_id = voiceshelf.new_id(wanted["label"])
+        with _design_jobs_lock:
+            _design_jobs[job_id] = dict(job)
+            _prune_design_jobs()
+        threading.Thread(target=_design_in_background, args=(job_id, voice_id, wanted, give_back), daemon=True).start()
+    except Exception as e:  # noqa: BLE001
+        with _design_jobs_lock:
+            _design_jobs.pop(job_id, None)
+        give_back()
+        log(f"the design of a voice could not be started: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=500, detail=DESIGN_FAILED)
+    return job
+
+
+@app.get("/v1/voices/design-jobs/{job_id}", dependencies=[Depends(auth)], tags=["Voices"], summary="Follow the design of a voice",
+         responses=apidoc.answers(apidoc.VoiceDesignJob, {404: "The server does not have this voice design job"}))
+def voice_design_job(job_id: str):
+    """The last 50 that ended are kept, until the server is restarted."""
+    with _design_jobs_lock:
+        job = _design_jobs.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="The server does not have this voice design job.")
+        return dict(job)
+
+
+def _prune_design_jobs() -> None:
+    """Forgets the oldest jobs that ended; one that runs is always kept. The caller holds _design_jobs_lock."""
+    ended = [k for k, job in _design_jobs.items() if job["state"] != "running"]
+    for k in ended[:-DESIGN_JOBS_KEPT]:
+        del _design_jobs[k]
+
+
+def _design_in_background(job_id: str, voice_id: str, wanted: dict, give_back) -> None:
+    ended = {"state": "failed", "error": DESIGN_FAILED}
+    try:
+        ended = {"state": "done", "voice": _make_voice(voice_id, **wanted)}
+    except HTTPException as e:  # its words are for the phone, and the log has the cause already
+        ended["error"] = e.detail
+    except Exception as e:  # noqa: BLE001
+        traceback.print_exc()
+        log(f"the voice could not be designed: {type(e).__name__}: {e}")
+    finally:
+        give_back()  # before it is told: a phone that sees the end may ask for the next voice at once
+        with _design_jobs_lock:
+            _design_jobs[job_id].update(ended)
+            _prune_design_jobs()
+
+
+def _design_wanted(body: dict) -> dict:
+    """The voice to design, checked; 400 when the body does not fit, 409 when this server cannot design one."""
     lang = body.get("lang")
     _design_language(lang)
     gender, traits, label, seed = _design_fields(body)
     if not _can_design(lang):
         raise HTTPException(status_code=409, detail="This server cannot design voices: its installer adds the voice model VoxCPM2 "
                                                     "with a language that uses it.")
+    return {"lang": lang, "gender": gender, "traits": traits, "label": label, "seed": seed}
+
+
+def _take_card_for_design():
+    """Takes the graphics card for one voice, or 409 when something else has it: the phone is told, not kept waiting.
+    Returns what gives it back, to be called once, from any thread."""
     if not _designing.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="Another voice is being designed: wait until it is done.")
+    turn, got_turn = models.turn, False  # a lock only with RACCONTAMI_ONE_JOB
     try:
-        # with RACCONTAMI_ONE_JOB a job has the card from just before it says "running": the phone is told, not kept waiting
-        if ADDING["step"] == "narrator" or any(j.state == "running" for j in jobs.values()) \
-                or ONE_JOB and not models.turn.acquire(blocking=False):
+        # with RACCONTAMI_ONE_JOB a job has the card from just before it says "running"
+        busy = ADDING["step"] == "narrator" or any(j.state == "running" for j in list(jobs.values()))
+        if not busy and ONE_JOB:
+            got_turn = turn.acquire(blocking=False)
+            busy = not got_turn
+        if busy:
             raise HTTPException(status_code=409, detail="Wait until the work running now has ended: designing a voice needs the graphics card.")
-        try:
-            voice_id = voiceshelf.new_id(label)
-            log(f"designing a voice: {label}")
-            with awake.while_working():
-                if ONE_JOB:
-                    models.unload_whisper()  # a small card has no room for both
-                _run_design(lang, voiceshelf.custom_clip(DATA, voice_id), voiceshelf.describe(gender, **traits), seed)
-        finally:
-            if ONE_JOB:
-                models.turn.release()
-        voice = voiceshelf.save_custom(DATA, voice_id, {"label": label, "gender": gender, **traits, "lang": lang, "seed": seed})
-    finally:
+    except BaseException:
         _designing.release()
+        raise
+
+    def give_back() -> None:
+        if got_turn:
+            turn.release()
+        _designing.release()
+
+    return give_back
+
+
+def _make_voice(voice_id: str, lang: str, gender: str, traits: dict, label: str, seed: int) -> dict:
+    """Designs the voice and keeps it. The caller has the graphics card (_take_card_for_design)."""
+    log(f"designing a voice: {label}")
+    clip = voiceshelf.custom_clip(DATA, voice_id)
+    with awake.while_working():
+        if ONE_JOB:
+            models.unload_whisper()  # a small card has no room for both
+        _run_design(lang, clip, voiceshelf.describe(gender, **traits), seed)
+        try:
+            voice = voiceshelf.save_custom(DATA, voice_id, {"label": label, "gender": gender, **traits, "lang": lang, "seed": seed})
+        except Exception:
+            clip.unlink(missing_ok=True)  # else it would be offered as a voice without a name
+            raise
     log(f"voice designed: {label} ({voice_id})")
     return voiceshelf.public(voice)
 
@@ -1026,7 +1125,7 @@ def _run_design(lang: str, clip: Path, description: str, seed: int) -> None:
     else:
         clip.unlink(missing_ok=True)
         log(f"the voice could not be designed: {why}")
-        raise HTTPException(status_code=500, detail="The voice could not be made. Try again; the server's log says why.")
+        raise HTTPException(status_code=500, detail=DESIGN_FAILED)
 
 
 @app.put("/v1/voices/default", dependencies=[Depends(auth)], tags=["Voices"], summary="Choose the voice of a language",
@@ -1037,6 +1136,8 @@ def set_default_voice(body: dict = Body(...)):
     lang, voice_id = body.get("lang"), body.get("voice")
     _design_language(lang)
     known = narrate.voice_library(DATA, lang)
+    if isinstance(voice_id, str):
+        voice_id = voiceshelf.canonical_id(voice_id)
     if not isinstance(voice_id, str) or (voice_id and voice_id not in known):
         raise HTTPException(status_code=400, detail=f"The server does not have this voice for {languages.name(lang)}.")
     voiceshelf.write_default(DATA, lang, voice_id)
@@ -1053,7 +1154,7 @@ def _reads_with(j: JobState, voice: dict) -> bool:
     meta, plan = read_json(j.dir / "meta.json") or {}, read_json(j.dir / "plan.json") or {}
     # one sent before the voice was always written down, and not started yet, will be read by the default of that moment
     named = meta.get("voice") or ("" if plan else _default_voice_id(meta.get("lang")))
-    return (voice["id"] in (named, *(meta.get("cast") or {}).values())
+    return (voice["id"] in map(voiceshelf.canonical_id, (named, *(meta.get("cast") or {}).values()))
             or voice["voice"] in ((plan.get("voice") or {}).get("voice"), *(plan.get("voices") or {}).values()))
 
 
@@ -1063,6 +1164,7 @@ def _reads_with(j: JobState, voice: dict) -> bool:
 def delete_voice(voice_id: str):
     """Only the voices designed from the app can be deleted. A language that had it as its default goes back to the
     built-in one; finished narrations stay."""
+    voice_id = voiceshelf.canonical_id(voice_id)
     voice = voiceshelf.by_id(DATA).get(voice_id) if voiceshelf.SAFE_ID.match(voice_id) else None
     if voice is None:
         raise HTTPException(status_code=404, detail=NO_SUCH_VOICE)

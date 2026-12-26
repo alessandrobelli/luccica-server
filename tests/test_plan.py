@@ -142,7 +142,7 @@ class VoiceLibraryTest(unittest.TestCase):
 class NamedVoiceTest(unittest.TestCase):
     """Which voice a narration is planned with: written in plan.json before the first word is spoken."""
 
-    def plan(self, default=None, **more):
+    def plan(self, default=None, begun=None, **more):
         import json
         import tempfile
         from pathlib import Path
@@ -157,6 +157,8 @@ class NamedVoiceTest(unittest.TestCase):
             job = Path(d) / "job"
             job.mkdir()
             (job / "meta.json").write_text(json.dumps({"lang": "en", "tokens": STORY, "paragraphs": [0], **more}), encoding="utf-8")
+            if begun:
+                (job / "plan.json").write_text(json.dumps(begun), encoding="utf-8")
             with mock.patch.object(narrate, "_base_voices", lambda data: dict(base)), \
                     mock.patch.object(narrate, "_run_worker", side_effect=InterruptedError):
                 self.assertRaises(InterruptedError, narrate.run, None, job, Path(d), lambda *a: None)
@@ -167,8 +169,30 @@ class NamedVoiceTest(unittest.TestCase):
         self.assertEqual(("Warm Alto (Female)", True, "voxcpm2", "py.exe"),
                          (voice["label"], voice["voice"].endswith("warm-female.wav"), voice["engine"], voice["python"]))
 
+    def test_a_voice_named_as_before_it_was_renamed_reads_it(self):
+        from raccontami_sync import voices
+
+        for old, new in voices.LEGACY_IDS.items():
+            self.assertEqual(self.plan(voice=new)["voice"], self.plan(voice=old)["voice"], old)
+
+    def test_a_narrator_with_a_voice_of_before_it_was_renamed_gets_it(self):
+        from raccontami_sync import voices
+
+        for old, new in voices.LEGACY_IDS.items():
+            as_now, as_before = (self.plan(narrators=[[0, "Ann"]], cast={"Ann": v}) for v in (new, old))
+            self.assertEqual(([new], as_now), (list(as_before["voices"]), as_before))
+
+    def test_a_narration_begun_before_a_clip_was_renamed_finds_it(self):
+        from raccontami_sync import paths, voices
+
+        old, new = next((o, n) for o, n in voices.LEGACY_IDS.items() if voices.PRESETS[n]["file"].startswith("presets/"))
+        before, now = str(paths.VOICES / "presets" / f"{old}.wav"), str(paths.VOICES / voices.PRESETS[new]["file"])
+        begun = {**self.plan(), "voice": {"engine": "voxcpm2", "python": "py.exe", "voice": before, "label": "Old"}, "voices": {old: before}}
+        resumed = self.plan(begun=begun)
+        self.assertEqual((now, {old: now}, "Old"), (resumed["voice"]["voice"], resumed["voices"], resumed["voice"]["label"]))
+
     def test_without_a_name_the_default_reads_it(self):
-        self.assertEqual("BBC Documentary (Male)", self.plan()["voice"]["label"])
+        self.assertEqual("Documentary (Male)", self.plan()["voice"]["label"])
 
     def test_a_job_without_a_voice_written_down_gets_the_default_of_now(self):
         self.assertEqual("Deep Narrator (Male)", self.plan(default="deep-male")["voice"]["label"])
