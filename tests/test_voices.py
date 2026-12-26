@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -655,16 +656,42 @@ class DesignTest(unittest.TestCase):
         tone[::rate] = 0.3
         return (tone + np.random.default_rng(1).normal(0, 10 ** (noise_db / 20), len(t))).astype(np.float32)
 
-    def design(self, *takes, seed=7, **more):
+    def design(self, *takes, seed=7, denoised=lambda wav, sr: wav, **more):
+        """[denoised]: what the hiss filter answers; as when there is no ffmpeg if not given."""
         model = mock.Mock()
         model.tts_model.sample_rate = self.tool.RATE
         model.generate.side_effect = takes
         self.seeds = mock.Mock()
-        with mock.patch.dict(sys.modules, torch=self.seeds), mock.patch("builtins.print"):
+        with mock.patch.dict(sys.modules, torch=self.seeds), mock.patch("builtins.print"), \
+                mock.patch.object(self.tool, "denoise_hiss", side_effect=denoised) as self.denoise:
             return self.tool.design(model, "en", "a voice", seed, **more)
 
     def test_the_noise_in_the_pauses_is_measured(self):
         self.assertAlmostEqual(-60, self.tool.pause_floor_db(self.take(-60), self.tool.RATE), delta=1)
+
+    def pauses(self, *pauses):
+        """Speech, and after each second of it a pause: (its seconds, the loudness of its noise)."""
+        import numpy as np
+
+        rate, noise = self.tool.RATE, np.random.default_rng(1)
+        speech = 0.07 * np.sin(2 * np.pi * 150 * np.arange(rate) / rate)
+        speech[0] = 0.3  # as loud next to its peaks as in take()
+        parts = [speech]
+        for seconds, db in pauses:
+            parts += [noise.normal(0, 10 ** (db / 20), int(seconds * rate)), speech]
+        return np.concatenate(parts).astype(np.float32)
+
+    def test_one_silent_pause_does_not_hide_the_hiss_in_the_others(self):
+        wav = self.pauses((0.5, -50), (0.5, -50), (1.5, -85), (0.5, -50), (0.5, -50))
+        self.assertGreater(self.tool.pause_floor_db(wav, self.tool.RATE), -55)
+
+    def test_a_clip_with_only_clean_pauses_is_clean(self):
+        wav = self.pauses((0.5, -80), (0.5, -80), (1.5, -80), (0.5, -80), (0.5, -80))
+        self.assertLessEqual(self.tool.pause_floor_db(wav, self.tool.RATE), -70)
+
+    def test_one_pause_with_a_hiss_is_not_a_clean_take(self):
+        one_hiss = self.pauses(*[(0.5, -90)] * 4, (0.5, -70), *[(0.5, -90)] * 2)
+        self.assertEqual(8, self.design(one_hiss, self.take(-90))[1])
 
     def test_a_clip_of_silence_has_no_noise(self):
         import numpy as np
@@ -693,6 +720,63 @@ class DesignTest(unittest.TestCase):
     def test_a_kept_take_ends_in_silence(self):
         wav = self.design(self.take(-90))[0]
         self.assertEqual(0, abs(wav[-int(0.05 * self.tool.RATE):]).max())
+
+    def test_a_clean_take_is_not_filtered(self):
+        self.design(self.take(-90))
+        self.denoise.assert_not_called()
+
+    def test_a_clean_take_that_is_only_too_short_is_not_filtered(self):
+        self.design(self.take(-90, 6.5), max_tries=1)
+        self.denoise.assert_not_called()
+
+    def test_without_a_clean_take_the_hiss_of_the_best_is_taken_out(self):
+        clean = self.tool.finish(self.take(-90), self.tool.RATE)
+        floor = self.design(self.take(-50), max_tries=1, denoised=lambda wav, sr: clean)[2]
+        self.assertLess(floor, -80)
+
+    def test_a_filtered_take_ends_in_silence(self):
+        clean = self.take(-90)
+        wav = self.design(self.take(-50), max_tries=1, denoised=lambda wav, sr: clean)[0]
+        self.assertEqual(0, abs(wav[-int(0.05 * self.tool.RATE):]).max())
+
+    def test_a_filter_that_does_not_help_is_not_used(self):
+        worse = self.tool.finish(self.take(-45), self.tool.RATE)
+        as_it_was = self.design(self.take(-60), max_tries=1)[2]
+        self.assertEqual(as_it_was, self.design(self.take(-60), max_tries=1, denoised=lambda wav, sr: worse)[2])
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+    def test_the_filter_takes_the_hiss_out_of_the_pauses(self):
+        noisy = self.take(-55)
+        wav = self.tool.denoise_hiss(noisy, self.tool.RATE)
+        self.assertLess(self.tool.pause_floor_db(wav, self.tool.RATE), self.tool.pause_floor_db(noisy, self.tool.RATE) - 10)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+    def test_a_filtered_clip_is_as_long_as_before(self):
+        noisy = self.take(-55)
+        self.assertEqual(len(noisy), len(self.tool.denoise_hiss(noisy, self.tool.RATE)))
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+    def test_the_filter_does_not_move_or_cut_the_speech(self):
+        import numpy as np
+
+        noisy = self.take(-55)[:-self.tool.RATE // 2]  # ends in the middle of the tone
+        wav = self.tool.denoise_hiss(noisy, self.tool.RATE)
+        self.assertGreater(np.corrcoef(noisy[-2400:], wav[-2400:])[0, 1], 0.95)
+
+    def test_without_ffmpeg_the_clip_stays_as_it_is(self):
+        wav = self.take(-55)
+        with mock.patch.object(self.tool.subprocess, "run", side_effect=FileNotFoundError):
+            self.assertIs(wav, self.tool.denoise_hiss(wav, self.tool.RATE))
+
+    def test_a_filter_that_fails_leaves_the_clip_as_it_is(self):
+        wav = self.take(-55)
+        with mock.patch.object(self.tool.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "ffmpeg")):
+            self.assertIs(wav, self.tool.denoise_hiss(wav, self.tool.RATE))
+
+    def test_a_filter_that_answers_nothing_leaves_the_clip_as_it_is(self):
+        wav = self.take(-55)
+        with mock.patch.object(self.tool.subprocess, "run", return_value=mock.Mock(stdout=b"")):
+            self.assertIs(wav, self.tool.denoise_hiss(wav, self.tool.RATE))
 
 
 if __name__ == "__main__":
