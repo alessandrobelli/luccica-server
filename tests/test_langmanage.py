@@ -26,7 +26,7 @@ class Setup:
 
     def plan(self, code, enabled, installed=("qwen3", "voxcpm2")):
         return langmanage.remove_plan(code, enabled, set(installed), self.hub, self.models, self.data, self.tts,
-                                      samples={"it", "tr"})
+                                      samples={"en", "it", "tr"})
 
 
 class RemovePlanTest(unittest.TestCase):
@@ -43,13 +43,19 @@ class RemovePlanTest(unittest.TestCase):
                           self.s.data / "narrators" / "voxcpm2_tr_ref.wav"}, set(delete))
 
     def test_a_voice_no_other_language_needs_is_offered(self):
-        self.assertEqual(["voxcpm2"], list(self.s.plan("tr", ["en", "tr"])["unusedVoices"]))
+        self.assertEqual(["voxcpm2"], list(self.s.plan("tr", ["es", "tr"])["unusedVoices"]))
 
     def test_a_voice_still_needed_is_not_offered(self):
-        self.assertEqual({}, self.s.plan("tr", ["en", "it", "tr"])["unusedVoices"])
+        self.assertEqual({}, self.s.plan("tr", ["en", "es", "tr"])["unusedVoices"])
+
+    def test_qwen_is_offered_when_only_english_is_left(self):
+        self.assertEqual(["qwen3"], list(self.s.plan("tr", ["en", "tr"])["unusedVoices"]))
+
+    def test_qwen_stays_when_it_is_all_that_reads_english(self):
+        self.assertEqual({}, self.s.plan("tr", ["en", "tr"], installed=("qwen3",))["unusedVoices"])
 
     def test_the_unused_voice_brings_its_environment_and_model(self):
-        paths = self.s.plan("tr", ["en", "tr"])["unusedVoices"]["voxcpm2"]["delete"]
+        paths = self.s.plan("tr", ["es", "tr"])["unusedVoices"]["voxcpm2"]["delete"]
         self.assertEqual({self.s.tts / "env-a", langmanage.repo_dir(self.s.hub, "openbmb/VoxCPM2")}, set(paths))
 
     def test_the_space_freed_is_counted(self):
@@ -70,7 +76,7 @@ class StatusTest(unittest.TestCase):
         self.addCleanup(self.s.tmp.cleanup)
 
     def status(self, enabled, installed=("qwen3", "voxcpm2")):
-        rows = langmanage.status(enabled, set(installed), self.s.hub, self.s.models, self.s.data, samples={"it", "tr"})
+        rows = langmanage.status(enabled, set(installed), self.s.hub, self.s.models, self.s.data, samples={"en", "it", "tr"})
         return {r["code"]: r for r in rows}
 
     def test_every_language_of_the_catalogue_is_listed(self):

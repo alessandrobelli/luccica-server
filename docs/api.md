@@ -70,7 +70,7 @@ under the code.
 `GET /v1/hello` (no token) → `{"app": "raccontami", "name", "version"}`. The app's "Search local network" uses it.
 `app` keeps the old name for good: every app version searches for it.
 
-`GET /v1/health` → `{"ok", "version", "name", "capabilities": ["libraryCode", "syncSilent", "notes", "groups", "libraryPictures"], "gpu", "queue", "languages": ["en","it"], "narration": {"it": "<voice label>", ...}, "voices": {"it": [{"id", "label", "gender"}], ...}, "library": {"version": 1, "stories", "bytes", "freeBytes", "maxFileBytes"}, "freeBytes", "gpuShare", "latestUrl", "updatesBySelf", "reportUrl"}`.
+`GET /v1/health` → `{"ok", "version", "name", "capabilities": ["libraryCode", "syncSilent", "notes", "groups", "libraryPictures", "voiceChoice"], "gpu", "queue", "languages": ["en","it"], "narration": {"it": "<voice label>", ...}, "voices": {"it": [<voice>, ...], ...}, "library": {"version": 1, "stories", "bytes", "freeBytes", "maxFileBytes"}, "freeBytes", "gpuShare", "latestUrl", "updatesBySelf", "reportUrl"}`.
 The app's "Test and save" shows `name`, `gpu` and `queue`.
 
 - `capabilities`: what the server can do that no other field shows. Ignore names you do not know. Absent: an older
@@ -83,10 +83,15 @@ The app's "Test and save" shows `name`, `gpu` and `queue`.
   - `groups`: it keeps the groups on the shelf (see Book groups). Without it `/v1/groups` is `404`.
   - `libraryPictures`: a story in the library may have a `pictures` file (see Library). Without it a manifest with
     `pictures` is `400`.
+  - `voiceChoice`: a voice has all the fields under Voices, a narration takes `voice`, and the `/v1/voices` routes are
+    there. Without it a voice is `{"id", "label", "gender"}`, `voice` is ignored, and the routes are `404`.
 - `languages`: those the server syncs: `RACCONTAMI_LANGUAGES` (English and Italian when not set) plus any
   `RACCONTAMI_ALIGN_MODEL_<XX>`.
 - `narration`: the voice of each language whose voice model is installed.
-- `voices`: the further voices a narrator can be given, per language. Absent: one voice only.
+- `voices`: the voices a text or a narrator can be given, per language (see Voices). The default is **last** here, while
+  `/v1/voices` has it first: go by `default`, not by the order. Apps up to 0.9.3 give the first narrator the default
+  without naming it and the second one the first voice of this list, so with the default first both would sound the
+  same. A language missing here has one voice only. Before `voiceChoice` the default was not among them.
 - `library`: see Library. Absent: the server keeps none (an older one, or it is turned off).
 - The rest is for the server's own page. `reportUrl` is its "Report a problem" link. In the Windows app
   package, which Windows updates, `latestUrl` is `null` and `updatesBySelf` is `true`: the page shows no version
@@ -163,11 +168,57 @@ and optionally `title`, `device` and:
   on is in `silent` there is nothing to narrate: `400`.
 - `narrators`: `[[firstToken, "<narrator>"], ...]`, in increasing order, and `cast`: `{"<narrator>": "<voice id>"}`
   with ids from `voices` in `/v1/health`. Both or neither.
+- `voice` (servers with `voiceChoice`): the id of the voice that reads it, at most 60 characters: also what no
+  narrator of `cast` reads. Left out or `""`: the language's default, and the id such a request always had. With a
+  voice it is part of the job's id, so the same text in another voice is another narration, also when the voice named
+  is the default. An id not in `voices` for that language is `400`.
 
 A language without a voice, or a body that does not fit, is `400`.
 
 `GET /v1/jobs/{id}/audio[?part=N]` → `audio/mp4` (AAC): the finished narration, or part N while it runs. Parts
 grow (the beginning of the book up to `partial.toToken`); their timings match the final file.
+
+## Voices
+
+A server has these routes when `capabilities` holds `voiceChoice`. A voice is a short clip that VoxCPM2 copies, in any
+language it speaks; a language read by Qwen3-TTS has one voice and nothing to choose.
+
+```json
+{"id": "warm-female", "label": "Warm Alto (Female)", "gender": "f", "depth": 0.8, "style": 0.25, "pace": 0.4,
+ "default": false, "builtin": true, "custom": false}
+```
+
+- `gender`: `m`, `f`, or `null` when nobody said (a clip the user put in the data folder).
+- `depth`, `style`, `pace`: from 0 to 1, or `null` when nobody said.
+  - `depth` stays in the gender's natural range. `m`: below 0.35 a light tenor, below 0.70 a baritone, from there a deep
+    bass-baritone. `f`: a bright soprano, a mezzo, a warm alto (never a deep voice: it comes out distorted).
+  - `style`: 0 a storyteller, 0.5 balanced, 1 a documentary commentator.
+  - `pace`: 0 unhurried, 0.5 steady, 1 brisk.
+- `default`: the one voice that reads the language when a narration names none.
+- `builtin`: it comes with the server. `custom`: it was designed here, and can be deleted.
+
+The order in `/v1/voices` is: the default, the built-in voices, the designed ones, the language's own clips. `/v1/health`
+has the same order with the default moved to the end. The built-in ones are
+`bbc-male` (English's default), `bbc-female`, `deep-male`, `normal-male`, `warm-female` and `normal-female` for every
+language, and `it-default` for Italian. Another language's own narrator is `<lang>-default`, and so is the clip that
+the user's `voices.json` gives a language.
+
+- `GET /v1/voices` → `{"languages": {"en": {"default": "bbc-male", "engine": "voxcpm2", "canDesign": true, "voices": [<voice>, ...]}, ...}}`.
+  With `engine` `qwen3`: `default` is `""`, `canDesign` false and `voices` empty.
+- `GET /v1/voices/{id}/sample[?lang=it]` → `audio/mp4` (AAC, 48 kHz mono), about ten seconds. `lang` says which voice is
+  meant when two languages have one with the same id. `404`: no such voice. `500`: it could not be made.
+- `POST /v1/voices/design` with `{"lang", "gender", "depth", "style", "pace", "label"?, "seed"?}` → the new voice. The
+  answer comes when the voice is made: about half a minute on a fast graphics card, at most 5 minutes, so wait that long
+  for it. `lang` is the language of the sample it reads; every language gets the voice. `label` (at most 80 characters) is
+  made from the other fields when left out. `400`: a field does not fit, or the language has one voice only. `409`: VoxCPM2
+  is not installed, a job is running, or another voice is being designed. `500`: it could not be made.
+- `PUT /v1/voices/default` with `{"lang", "voice"}` → `{"lang", "default", "label"}`: the voice of the narrations that name
+  none, for every phone. `voice` `""` goes back to the built-in one. `400`: the language has nothing to choose, or not this
+  voice. Narrations already sent, finished or waiting, keep the voice they were sent with; a book sent again without
+  `voice` is narrated in the new one.
+- `DELETE /v1/voices/{id}` → `{"deleted": "<id>"}`. A language that had it as its default goes back to the built-in one.
+  `404`: no such voice. `400`: not a designed one. `409`: an unfinished narration is read with it, also one that named
+  no voice and was sent while this was the default.
 
 ## Sync file
 

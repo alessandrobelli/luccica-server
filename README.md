@@ -270,7 +270,8 @@ policy.
 | Language | Voice | Licence |
 |---|---|---|
 | Italian | [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2), cloned from `voices/voxcpm2_it_ref.wav` (made by VoxCPM2 itself, not a real person) | Apache 2.0 |
-| English | [Qwen3-TTS 1.7B CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice), speaker *Aiden*, run with [faster-qwen3-tts](https://pypi.org/project/faster-qwen3-tts/) | Apache 2.0 |
+| English | VoxCPM2, cloned from `voices/voxcpm2_en_ref.wav` (made by VoxCPM2 itself, not a real person) | Apache 2.0 |
+| English without VoxCPM2 | [Qwen3-TTS 1.7B CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice), speaker *Aiden*, run with [faster-qwen3-tts](https://pypi.org/project/faster-qwen3-tts/) | Apache 2.0 |
 
 To change a voice, create `<home>/server-data/voices.json`:
 
@@ -285,7 +286,7 @@ To change a voice, create `<home>/server-data/voices.json`:
 - `speaker`: aiden, dylan, eric, ono_anna, ryan, serena, sohee, uncle_fu or vivian.
 - `model`: another model of the same family, by its Hugging Face id, for example the smaller
   `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice`. It must load with the same library (VoxCPM for
-  Italian, faster-qwen3-tts for English). Only the models in the table have been tried.
+  Italian and English, faster-qwen3-tts for a `speaker`). Only the models in the table have been tried.
 
 A new voice means new narrations; finished ones are kept.
 
@@ -295,7 +296,7 @@ The server syncs and narrates only the languages chosen when installing:
 
 | Language | Word timing | Voice | Tried on whole books |
 |---|---|---|---|
-| English | [facebook/wav2vec2-large-960h-lv60-self](https://huggingface.co/facebook/wav2vec2-large-960h-lv60-self) | Qwen3-TTS | yes |
+| English | [facebook/wav2vec2-large-960h-lv60-self](https://huggingface.co/facebook/wav2vec2-large-960h-lv60-self) | VoxCPM2 (Qwen3-TTS without it) | yes |
 | Italian | [jonatasgrosman/wav2vec2-large-xlsr-53-italian](https://huggingface.co/jonatasgrosman/wav2vec2-large-xlsr-53-italian) | VoxCPM2 (Qwen3-TTS without it) | yes |
 | Spanish | [jonatasgrosman/wav2vec2-large-xlsr-53-spanish](https://huggingface.co/jonatasgrosman/wav2vec2-large-xlsr-53-spanish) | Qwen3-TTS | new |
 | Turkish | [mpoyraz/wav2vec2-xls-r-300m-cv7-turkish](https://huggingface.co/mpoyraz/wav2vec2-xls-r-300m-cv7-turkish) (CC BY 4.0, by Muhammet Poyraz) | VoxCPM2 \* | new |
@@ -326,7 +327,7 @@ Malay waits for a word-timing model that may be used commercially.
 
 ### Narrators made on your PC
 
-VoxCPM2 copies its narrator from a short voice sample, and only Italian ships one. For the other
+VoxCPM2 copies its narrator from a short voice sample, and only English and Italian ship one. For the other
 languages, describe the narrator ("a deep, slow storyteller", in any language) and VoxCPM2 designs the
 voice, in a few minutes. It is kept in `server-data\narrators\`; the installer keeps it too, unless
 **Replace the narrators already made** is ticked. Your own recording works too: see [Voices](#voices).

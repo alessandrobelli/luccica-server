@@ -1,0 +1,58 @@
+{
+ "bbc-male": {
+  "file": "voxcpm2_en_ref.wav",
+  "label": "BBC Documentary (Male)",
+  "gender": "m",
+  "depth": 0.65,
+  "style": 1.0,
+  "pace": 0.55
+ },
+ "bbc-female": {
+  "file": "presets/bbc-female.wav",
+  "label": "BBC Documentary (Female)",
+  "gender": "f",
+  "depth": 0.5,
+  "style": 1.0,
+  "pace": 0.55
+ },
+ "deep-male": {
+  "file": "presets/deep-male.wav",
+  "label": "Deep Narrator (Male)",
+  "gender": "m",
+  "depth": 0.95,
+  "style": 0.35,
+  "pace": 0.35
+ },
+ "normal-male": {
+  "file": "presets/normal-male.wav",
+  "label": "Warm Narrator (Male)",
+  "gender": "m",
+  "depth": 0.45,
+  "style": 0.2,
+  "pace": 0.5
+ },
+ "warm-female": {
+  "file": "presets/warm-female.wav",
+  "label": "Warm Alto (Female)",
+  "gender": "f",
+  "depth": 0.8,
+  "style": 0.25,
+  "pace": 0.4
+ },
+ "normal-female": {
+  "file": "presets/normal-female.wav",
+  "label": "Clear Narrator (Female)",
+  "gender": "f",
+  "depth": 0.35,
+  "style": 0.3,
+  "pace": 0.55
+ },
+ "it-default": {
+  "file": "voxcpm2_it_ref.wav",
+  "label": "Italian Narrator",
+  "gender": "m",
+  "depth": 0.5,
+  "style": 0.25,
+  "pace": 0.45
+ }
+}

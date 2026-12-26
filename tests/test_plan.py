@@ -139,5 +139,51 @@ class VoiceLibraryTest(unittest.TestCase):
         self.assertEqual(("Anna", "f"), (library["anna"]["label"], library["anna"]["gender"]))
 
 
+class NamedVoiceTest(unittest.TestCase):
+    """Which voice a narration is planned with: written in plan.json before the first word is spoken."""
+
+    def plan(self, default=None, **more):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from raccontami_sync import languages, narrate, voices
+
+        base = {lang: languages.voice_config(lang, "voxcpm2", "py.exe") for lang in ("en", "it")}
+        with tempfile.TemporaryDirectory() as d:
+            if default:
+                voices.write_default(Path(d), more.get("lang", "en"), default)
+            job = Path(d) / "job"
+            job.mkdir()
+            (job / "meta.json").write_text(json.dumps({"lang": "en", "tokens": STORY, "paragraphs": [0], **more}), encoding="utf-8")
+            with mock.patch.object(narrate, "_base_voices", lambda data: dict(base)), \
+                    mock.patch.object(narrate, "_run_worker", side_effect=InterruptedError):
+                self.assertRaises(InterruptedError, narrate.run, None, job, Path(d), lambda *a: None)
+            return json.loads((job / "plan.json").read_text(encoding="utf-8"))
+
+    def test_the_voice_that_was_named_reads_it(self):
+        voice = self.plan(voice="warm-female")["voice"]
+        self.assertEqual(("Warm Alto (Female)", True, "voxcpm2", "py.exe"),
+                         (voice["label"], voice["voice"].endswith("warm-female.wav"), voice["engine"], voice["python"]))
+
+    def test_without_a_name_the_default_reads_it(self):
+        self.assertEqual("BBC Documentary (Male)", self.plan()["voice"]["label"])
+
+    def test_a_job_without_a_voice_written_down_gets_the_default_of_now(self):
+        self.assertEqual("Deep Narrator (Male)", self.plan(default="deep-male")["voice"]["label"])
+
+    def test_a_voice_that_is_gone_leaves_it_to_the_default(self):
+        self.assertEqual("Deep Narrator (Male)", self.plan(default="deep-male", voice="custom-gone-000000")["voice"]["label"])
+
+    def test_the_built_in_voice_settled_before_another_default_still_reads_it(self):
+        voice = self.plan(default="deep-male", lang="it", voice="it-default")["voice"]
+        self.assertEqual(("VoxCPM2 (Italian narrator)", True), (voice["label"], voice["voice"].endswith("voxcpm2_it_ref.wav")))
+
+    def test_a_cast_keeps_its_voices_beside_the_named_one(self):
+        plan = self.plan(voice="warm-female", narrators=[[0, "Anna"]], cast={"Anna": "deep-male"})
+        self.assertEqual(("Warm Alto (Female)", ["deep-male"]), (plan["voice"]["label"], list(plan["voices"])))
+
+
 if __name__ == "__main__":
     unittest.main()

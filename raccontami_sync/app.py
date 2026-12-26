@@ -17,6 +17,10 @@
                                 or deletes a sync the server is not working on (409 while it runs)
   POST /v1/gpu-share         JSON {"share": 10-100} -> {"share"}: how much of the graphics card the work takes
 
+  GET  /v1/voices            -> the voices of each language (voices.py); /v1/voices/{id}/sample to hear one,
+                                POST /v1/voices/design to make one, PUT /v1/voices/default to choose one,
+                                DELETE /v1/voices/{id}
+
   GET  /v1/notes             -> the books with notes (notes.py)
   GET/PUT/DELETE /v1/notes/{key} -> one book's notes; a PUT merges and answers with the result
   GET/PUT /v1/groups         -> the groups on the shelf (groups.py); a PUT merges the same way
@@ -68,7 +72,7 @@ from starlette.concurrency import run_in_threadpool  # noqa: E402
 from starlette.requests import ClientDisconnect  # noqa: E402
 from starlette.responses import JSONResponse, Response  # noqa: E402
 
-from . import aligners, apidoc, awake, banner, books, cleanup, connect_window, desktopwindow, envs, gpu_share, langmanage, languages, narrate, pairing, paths, pipeline, retext, serverwindow, settings, single, tray, unfinished  # noqa: E402
+from . import aligners, apidoc, awake, banner, books, cleanup, connect_window, desktopwindow, envs, gpu_share, langmanage, languages, narrate, pairing, paths, pipeline, retext, serverwindow, settings, single, tray, unfinished, voices as voiceshelf  # noqa: E402
 from .disk import full_as  # noqa: E402
 from .gate import Gate  # noqa: E402
 from .groups import Groups, TooMany, valid as valid_groups  # noqa: E402
@@ -372,6 +376,8 @@ def _narration_worker():
             continue
         if ONE_JOB and models.turn.locked():
             log(f"{j.label()}: waits for the sync to finish (RACCONTAMI_ONE_JOB)")
+        with _designing:  # a voice being designed has the voice model on the card: not a second one beside it
+            pass
         # taken before begin(), so a narration that waits still shows as queued; the computer stays awake while it runs
         with models.turn, awake.while_working():
             if j.cancelled or j.state != "queued":  # the same, while it waited for its turn
@@ -555,9 +561,9 @@ app = FastAPI(title="Lùccica server", version=VERSION, lifespan=_lifespan,
               generate_unique_id_function=lambda route: route.name)  # the reference names a route by its function
 OPEN_PATHS = ("/v1/hello", "/")  # no token needed
 # what an app cannot see from the other fields of /v1/health (docs/api.md): "code" among a story's files in the
-# library, "silent" in a sync, the routes of the notes and of the groups, "pictures" among a story's files. A name
-# stays for good once a server has said it
-CAPABILITIES = ("libraryCode", "syncSilent", "notes", "groups", "libraryPictures")
+# library, "silent" in a sync, the routes of the notes and of the groups, "pictures" among a story's files, the
+# routes of the voices and "voice" in a narration. A name stays for good once a server has said it
+CAPABILITIES = ("libraryCode", "syncSilent", "notes", "groups", "libraryPictures", "voiceChoice")
 apidoc.install(app, OPEN_PATHS)  # the API reference: /openapi.json, the docs site (tools/export_openapi.py)
 # token and size are checked here, before any of a request's body is read (see gate.py)
 MAX_UPLOAD = 4 * 1024 ** 3  # an audiobook; long ones are around 1 GB
@@ -593,10 +599,10 @@ def health():
             **({"library": {"version": 1, **library.summary(), "maxFileBytes": MAX_UPLOAD}} if library else {}),
             "queue": work.qsize(), "languages": sorted(pipeline.ALIGN_MODELS),
             "narration": {lang: v.get("label", v["engine"]) for lang, v in narrate.voices(DATA).items()},
-            # the voices a narrator can be given, per language (none: one voice only)
-            "voices": {lang: [{"id": k, "label": v["label"], "gender": v["gender"]}
-                              for k, v in narrate.voice_library(DATA, lang).items()]
-                       for lang in narrate.voices(DATA) if narrate.voice_library(DATA, lang)}}
+            # the voices a text or a narrator can be given, per language (none: one voice only). The default is last here,
+            # and first in /v1/voices: apps up to 0.9.3 give the first narrator the default without naming it and the second
+            # one the first voice of this list, so with the default first both would have the same voice
+            "voices": {lang: sorted(known, key=lambda v: v["default"]) for lang in narrate.voices(DATA) if (known := _voices_of(lang))}}
 
 
 def _outdated(j: JobState) -> bool:
@@ -824,9 +830,11 @@ def create_narration(body: dict = Body(...)):
         cast = dict(sorted(cast.items()))
         if not cast or not narrators:  # one voice for everything
             narrators, cast = [], {}
+        voice_id = body.get("voice", "")  # who reads it, instead of the language's default
+        assert isinstance(voice_id, str) and len(voice_id) <= 60
     except Exception:
         raise HTTPException(status_code=400, detail="body must be JSON with lang, a non-empty tokens list, paragraphs, "
-                                                    "and optional start, silent, narrators and cast")
+                                                    "and optional start, silent, narrators, cast and voice")
     if len(tokens) - start == sum(k >= start for k in silent):  # a book of code only: it would be a narration of pauses
         raise HTTPException(status_code=400, detail="There is nothing to narrate: every word of this text is marked as not read aloud.")
     # plain words: the phone shows them
@@ -835,6 +843,13 @@ def create_narration(body: dict = Body(...)):
     if lang not in narrate.voices(DATA):
         raise HTTPException(status_code=400, detail=languages.no_voice(lang))
     voice = narrate.voices(DATA)[lang]
+    # the voice is settled now, also when none was named: a default changed while the text waits is for the next ones
+    resolved = voice_id or _default_voice_id(lang)
+    if voice_id:
+        chosen = narrate.voice_library(DATA, lang).get(voice_id)
+        if chosen is None:
+            raise HTTPException(status_code=400, detail=f"The server does not have this voice for {languages.name(lang)}. Choose another one.")
+        voice = narrate.with_voice(voice, chosen)  # so another default does not make it another narration
     key = {"kind": "narrate", "v": narrate.VERSION, "lang": lang, "tokens": tokens, "paragraphs": paragraphs,
            "voice": {k: v for k, v in voice.items() if k != "python"}}
     if start:
@@ -843,6 +858,10 @@ def create_narration(body: dict = Body(...)):
         key["silent"] = silent
     if cast:
         key["narrators"], key["cast"] = narrators, cast
+    if voice_id:
+        # left out without one, so an Italian book sent before voices could be chosen keeps its job. An English one is a
+        # new job where VoxCPM2 is installed: English moved to it from Qwen3-TTS, and "voice" above says so
+        key["voiceId"] = voice_id
     job_id = "n" + hashlib.sha256(json.dumps(key, ensure_ascii=False).encode()).hexdigest()[:19]
     j = jobs.get(job_id)
     if j is not None and j.state != "failed":
@@ -856,7 +875,7 @@ def create_narration(body: dict = Body(...)):
     unfinished.write_label(j.dir, body.get("title"), body.get("device"))  # for people: not part of what the job is
     (j.dir / DELETED).unlink(missing_ok=True)  # sent again after being deleted: it is wanted again
     (j.dir / "meta.json").write_text(json.dumps({"lang": lang, "tokens": tokens, "paragraphs": paragraphs, "start": start, "silent": silent,
-                                                 "narrators": narrators, "cast": cast},
+                                                 "narrators": narrators, "cast": cast, **({"voice": resolved} if resolved else {})},
                                                 ensure_ascii=False), encoding="utf-8")
     j.save()
     jobs[job_id] = j
@@ -864,6 +883,193 @@ def create_narration(body: dict = Body(...)):
     log(f"{j.label()}: {'sent again' if retry else 'received'} from the phone, {LANG_NAMES.get(lang, lang)}, "
         f"{len(tokens):,} words (about {hm(len(tokens) / 2.5)} of audio); queued")
     return j.view()
+
+
+# ---- the voices a text can be read with (voices.py): listed, heard, designed, chosen
+
+_designing = threading.Lock()  # one voice at a time: it takes the graphics card
+DESIGN_SECONDS = 5 * 60  # one that takes longer is stuck: it is about half a minute on a fast card
+NO_SUCH_VOICE = "The server does not have this voice."
+
+
+def _design_language(lang) -> None:
+    """400 when [lang] is not read by the voice model whose voices can be chosen."""
+    if not isinstance(lang, str) or lang not in pipeline.ALIGN_MODELS:
+        raise HTTPException(status_code=400, detail=languages.missing(lang[:20] if isinstance(lang, str) else ""))
+    engine = narrate.voices(DATA).get(lang, {}).get("engine")
+    if engine is None and "voxcpm2" in narrate.installed_voices():
+        raise HTTPException(status_code=400, detail=languages.no_voice(lang))
+    if engine not in (None, "voxcpm2"):
+        raise HTTPException(status_code=400, detail=f"This server reads {languages.name(lang)} with a voice model that has one voice only.")
+
+
+def _can_design(lang: str) -> bool:
+    return lang in languages.SAMPLE_TEXT and "voxcpm2" in narrate.installed_voices()
+
+
+def _voices_of(lang: str) -> list[dict]:
+    return [voiceshelf.public(v) for v in narrate.voice_library(DATA, lang).values()]
+
+
+def _default_voice_id(lang: str) -> str:
+    """The voice that reads [lang] when none is named; empty when the language has no voices to choose from."""
+    return next((v["id"] for v in narrate.voice_library(DATA, lang).values() if v["default"]), "")
+
+
+@app.get("/v1/voices", dependencies=[Depends(auth)], tags=["Voices"], summary="Every voice, by language",
+         responses=apidoc.answers(apidoc.VoicesResponse))
+def list_voices():
+    """The languages the server narrates, each with its voices, the default one first."""
+    out = {}
+    for lang, config in narrate.voices(DATA).items():
+        known = _voices_of(lang)
+        out[lang] = {"default": next((v["id"] for v in known if v["default"]), ""), "engine": config["engine"],
+                     "canDesign": config["engine"] == "voxcpm2" and _can_design(lang), "voices": known}
+    return {"languages": out}
+
+
+@app.get("/v1/voices/{voice_id}/sample", dependencies=[Depends(auth)], tags=["Voices"], summary="Hear a voice",
+         responses=apidoc.answers({"type": "string", "format": "binary"}, {404: "The server does not have this voice",
+                                                                         500: "The sample could not be made"}, media="audio/mp4"))
+def voice_sample(voice_id: str, lang: str = ""):
+    """The clip the voice is copied from, about ten seconds. `lang` says which voice is meant when two languages
+    have one with the same id."""
+    from fastapi.responses import FileResponse
+
+    # looked up among the voices there are: no path is made from what was sent
+    voice = (narrate.voice_library(DATA, lang) if lang else voiceshelf.by_id(DATA)).get(voice_id)
+    if voice is None or not Path(voice["voice"]).is_file():
+        raise HTTPException(status_code=404, detail=NO_SUCH_VOICE)
+    try:
+        sample = voiceshelf.preview(DATA, voice)
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"the sample of voice {voice_id} could not be made: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=500, detail="The sample of this voice could not be made. The server's log says why.")
+    return FileResponse(sample, media_type="audio/mp4")
+
+
+def _design_fields(body: dict) -> tuple[str, dict, str, int]:
+    """The gender, the sliders, the name and the seed of a voice to design, checked."""
+    gender = body.get("gender")
+    if gender not in ("m", "f"):
+        raise HTTPException(status_code=400, detail="gender must be m or f")
+    traits = {}
+    for name in voiceshelf.TRAITS:
+        value = body.get(name)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:  # NaN is not either
+            raise HTTPException(status_code=400, detail=f"{name} must be a number from 0 to 1")
+        traits[name] = float(value)
+    label = body.get("label")
+    if label is not None and (not isinstance(label, str) or len(label) > 80):
+        raise HTTPException(status_code=400, detail="label must be a text of at most 80 characters")
+    seed = body.get("seed")
+    if seed is None:
+        seed = secrets.randbelow(2 ** 31)
+    if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2 ** 32:
+        raise HTTPException(status_code=400, detail="seed must be a whole number from 0 to 4294967295")
+    return gender, traits, " ".join((label or "").split()) or voiceshelf.auto_label(gender, **traits), seed
+
+
+@app.post("/v1/voices/design", dependencies=[Depends(auth)], tags=["Voices"], summary="Design a voice",
+          openapi_extra=apidoc.body(apidoc.DesignVoice),
+          responses=apidoc.answers(apidoc.Voice, {400: "The body does not fit, or the language has no voices to design",
+                                                  409: "Not now: see the detail", 500: "The voice could not be made"}))
+def design_voice(body: dict = Body(...)):
+    """Makes a voice from a gender and three sliders, and answers when it is there: half a minute to a few
+    minutes, by the graphics card. It can then read every language that has voices to choose from."""
+    lang = body.get("lang")
+    _design_language(lang)
+    gender, traits, label, seed = _design_fields(body)
+    if not _can_design(lang):
+        raise HTTPException(status_code=409, detail="This server cannot design voices: its installer adds the voice model VoxCPM2 "
+                                                    "with a language that uses it.")
+    if not _designing.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="Another voice is being designed: wait until it is done.")
+    try:
+        # with RACCONTAMI_ONE_JOB a job has the card from just before it says "running": the phone is told, not kept waiting
+        if ADDING["step"] == "narrator" or any(j.state == "running" for j in jobs.values()) \
+                or ONE_JOB and not models.turn.acquire(blocking=False):
+            raise HTTPException(status_code=409, detail="Wait until the work running now has ended: designing a voice needs the graphics card.")
+        try:
+            voice_id = voiceshelf.new_id(label)
+            log(f"designing a voice: {label}")
+            with awake.while_working():
+                if ONE_JOB:
+                    models.unload_whisper()  # a small card has no room for both
+                _run_design(lang, voiceshelf.custom_clip(DATA, voice_id), voiceshelf.describe(gender, **traits), seed)
+        finally:
+            if ONE_JOB:
+                models.turn.release()
+        voice = voiceshelf.save_custom(DATA, voice_id, {"label": label, "gender": gender, **traits, "lang": lang, "seed": seed})
+    finally:
+        _designing.release()
+    log(f"voice designed: {label} ({voice_id})")
+    return voiceshelf.public(voice)
+
+
+def _run_design(lang: str, clip: Path, description: str, seed: int) -> None:
+    """tools/design_voice.py in the voice model's own Python. What went wrong goes to the log, never to the phone."""
+    try:
+        done = subprocess.run([narrate._voice_python("voxcpm2"), str(paths.REPO / "tools" / "design_voice.py"), lang, str(clip),
+                               "--description", description, "--seed", str(seed)],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                              encoding="utf-8", errors="replace", timeout=DESIGN_SECONDS, env=narrate.worker_environ("voxcpm2"),
+                              creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+                              | getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        why = None if done.returncode == 0 and clip.is_file() else (done.stderr.strip().splitlines() or ["no clip was written"])[-1]
+    except (OSError, subprocess.SubprocessError) as e:
+        why = f"{type(e).__name__}: {e}"
+    if why is not None:
+        clip.unlink(missing_ok=True)
+        log(f"the voice could not be designed: {why}")
+        raise HTTPException(status_code=500, detail="The voice could not be made. Try again; the server's log says why.")
+
+
+@app.put("/v1/voices/default", dependencies=[Depends(auth)], tags=["Voices"], summary="Choose the voice of a language",
+         openapi_extra=apidoc.body(apidoc.SetDefaultVoice),
+         responses=apidoc.answers(apidoc.DefaultVoiceAnswer, {400: "The language has no voices to choose from, or not this one"}))
+def set_default_voice(body: dict = Body(...)):
+    """The voice of the narrations that name none, from now on. Those already sent, finished or not, keep theirs."""
+    lang, voice_id = body.get("lang"), body.get("voice")
+    _design_language(lang)
+    known = narrate.voice_library(DATA, lang)
+    if not isinstance(voice_id, str) or (voice_id and voice_id not in known):
+        raise HTTPException(status_code=400, detail=f"The server does not have this voice for {languages.name(lang)}.")
+    voiceshelf.write_default(DATA, lang, voice_id)
+    now = next((v for v in narrate.voice_library(DATA, lang).values() if v["default"]), None)
+    label = now["label"] if now else narrate.voices(DATA).get(lang, {}).get("label", "")
+    log(f"voice of {languages.name(lang)}: {label}")
+    return {"lang": lang, "default": now["id"] if now else "", "label": label}
+
+
+def _reads_with(j: JobState, voice: dict) -> bool:
+    """Whether an unfinished narration needs the clip of [voice]: the voice model reads it again for every piece."""
+    if j.kind != "narrate" or j.state not in ("queued", "running", unfinished.HELD):
+        return False
+    meta, plan = read_json(j.dir / "meta.json") or {}, read_json(j.dir / "plan.json") or {}
+    # one sent before the voice was always written down, and not started yet, will be read by the default of that moment
+    named = meta.get("voice") or ("" if plan else _default_voice_id(meta.get("lang")))
+    return (voice["id"] in (named, *(meta.get("cast") or {}).values())
+            or voice["voice"] in ((plan.get("voice") or {}).get("voice"), *(plan.get("voices") or {}).values()))
+
+
+@app.delete("/v1/voices/{voice_id}", dependencies=[Depends(auth)], tags=["Voices"], summary="Delete a designed voice",
+            responses=apidoc.answers(apidoc.DeletedVoice, {400: "Not a designed voice", 404: "The server does not have this voice",
+                                                           409: "An unfinished narration is read with it"}))
+def delete_voice(voice_id: str):
+    """Only the voices designed from the app can be deleted. A language that had it as its default goes back to the
+    built-in one; finished narrations stay."""
+    voice = voiceshelf.by_id(DATA).get(voice_id) if voiceshelf.SAFE_ID.match(voice_id) else None
+    if voice is None:
+        raise HTTPException(status_code=404, detail=NO_SUCH_VOICE)
+    if not voice["custom"]:
+        raise HTTPException(status_code=400, detail="Only a voice you designed can be deleted.")
+    if any(_reads_with(j, voice) for j in list(jobs.values())):
+        raise HTTPException(status_code=409, detail="A narration that is not finished is read with this voice. Finish it or delete it first.")
+    if not voiceshelf.delete_custom(DATA, voice_id):
+        raise HTTPException(status_code=404, detail=NO_SUCH_VOICE)
+    log(f"voice deleted: {voice['label']} ({voice_id})")
+    return {"deleted": voice_id}
 
 
 @app.get("/v1/jobs/{job_id}/audio", dependencies=[Depends(auth)], tags=["Narrate a text"], summary="Download the narration, or a part of it",

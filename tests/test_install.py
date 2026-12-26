@@ -133,15 +133,21 @@ class LanguagesInstallTest(unittest.TestCase):
     def venvs(self, langs):
         return sorted(s.argv[3].rsplit("\\", 1)[1] for s in self.plan(langs) if s.argv[1:3] == ["-m", "venv"])
 
-    def test_english_alone_needs_the_server_and_qwen_environments(self):
-        self.assertEqual(["env", "env-c"], self.venvs(["en"]))
+    def test_english_alone_needs_the_server_and_voxcpm2_environments(self):
+        self.assertEqual(["env", "env-a"], self.venvs(["en"]))
+
+    def test_spanish_alone_needs_the_server_and_qwen_environments(self):
+        self.assertEqual(["env", "env-c"], self.venvs(["es"]))
+
+    def test_no_narrator_is_made_for_a_language_that_ships_one(self):
+        self.assertFalse(any("make_narrator.py" in a for s in self.plan(["en", "it"]) for a in s.argv))
 
     def test_turkish_alone_gets_voxcpm2_for_a_narrator_made_here(self):
         self.assertEqual(["env", "env-a"], self.venvs(["tr"]))
 
     def narrator_steps(self, langs, existing=(), **kw):
         steps = install.plan(HOME, HOME + "\\raccontami-server", HOME + "\\tools\\python\\python.exe", False, False,
-                             exists=lambda p: p in existing, langs=langs, samples=set(), **kw)
+                             exists=lambda p: p in existing, langs=langs, samples={"en", "it"}, **kw)
         return [s for s in steps if any("make_narrator.py" in a for a in s.argv)]
 
     def test_a_language_without_a_narrator_gets_one_made(self):
@@ -223,7 +229,7 @@ class LockedPackagesTest(unittest.TestCase):
     REPO = HOME + "\\raccontami-server"
 
     def steps(self):
-        return install.plan(HOME, self.REPO, "py", False, False, exists=lambda p: True, langs=["en", "it"],
+        return install.plan(HOME, self.REPO, "py", False, False, exists=lambda p: True, langs=["en", "it", "es"],
                             read=lambda p: None)
 
     def torch(self):
@@ -279,7 +285,7 @@ class UntickedLanguagesTest(unittest.TestCase):
         self.assertIn(self.hub / "models--mpoyraz--wav2vec2-xls-r-300m-cv7-turkish", paths)
 
     def test_a_voice_model_no_language_needs_any_more_goes_too(self):
-        self.assertIn(self.home / "tts" / "env-a", self.removal(["en", "tr"], ["en"]))
+        self.assertIn(self.home / "tts" / "env-a", self.removal(["es", "tr"], ["es"]))
 
     def test_nothing_is_deleted_when_no_language_was_unticked(self):
         self.assertEqual([], self.removal(["en", "tr"], ["en", "tr", "es"]))
@@ -322,8 +328,12 @@ class PlanTest(unittest.TestCase):
     def labels(self, steps):
         return [s.label for s in steps]
 
-    def test_a_new_install_makes_the_three_environments(self):
+    def test_a_new_install_makes_the_servers_environment_and_voxcpm2s(self):
         made = [s for s in self.plan() if s.argv[1:3] == ["-m", "venv"]]
+        self.assertEqual(2, len(made))
+
+    def test_a_language_read_by_qwen_adds_the_third_environment(self):
+        made = [s for s in self.plan(langs=["en", "it", "es"]) if s.argv[1:3] == ["-m", "venv"]]
         self.assertEqual(3, len(made))
 
     def test_an_existing_environment_is_not_made_again(self):
@@ -367,7 +377,7 @@ class PackagedPlanTest(unittest.TestCase):
         self.assertFalse(any("venv" in s.argv for s in self.plan()))
 
     def test_one_pip_run_per_environment(self):
-        self.assertEqual(3, len(self.pips()))
+        self.assertEqual(3, len(self.pips(langs=["en", "it", "es"])))
 
     def test_pytorch_and_the_environment_lock_go_in_together(self):
         argv = self.pips()[0].argv
@@ -389,7 +399,7 @@ class PackagedPlanTest(unittest.TestCase):
 
     def test_an_environment_whose_locks_did_not_change_is_skipped(self):
         first = self.pips()[0]
-        self.assertEqual(2, len(self.pips(stamps={first.stamp[0]: first.stamp[1]})))
+        self.assertEqual(1, len(self.pips(stamps={first.stamp[0]: first.stamp[1]})))
 
     def test_the_stamp_is_in_the_environment_folder(self):
         self.assertEqual(HOME + "\\packages\\server\\.raccontami-packages", self.pips()[0].stamp[0])

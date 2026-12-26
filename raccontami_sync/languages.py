@@ -23,7 +23,7 @@ DEFAULT = ("en", "it")  # a server installed before languages could be chosen
 # it, Windows' primary language id (to tick it by default), and whether it was tried on whole books
 LANGUAGES = {
     "en": {"name": "English", "aligner": "facebook/wav2vec2-large-960h-lv60-self",
-           "voices": ["qwen3"], "qwen": "English", "windows": 0x09, "tested": True},
+           "voices": ["voxcpm2", "qwen3"], "qwen": "English", "windows": 0x09, "tested": True},
     "it": {"name": "Italian", "aligner": "jonatasgrosman/wav2vec2-large-xlsr-53-italian",
            "voices": ["voxcpm2", "qwen3"], "qwen": "Italian", "windows": 0x10, "tested": True},
     "es": {"name": "Spanish", "aligner": "jonatasgrosman/wav2vec2-large-xlsr-53-spanish",
@@ -238,8 +238,9 @@ def voice_config(lang: str, voice: str, python: str, data: Path | None = None) -
                 "label": "Qwen3-TTS · Aiden"}
     shipped = SAMPLES_DIR / f"voxcpm2_{lang}_ref.wav"
     sample = shipped if shipped.exists() or data is None else Path(data) / "narrators" / f"voxcpm2_{lang}_ref.wav"
+    # the label is part of a narration's id: another one would narrate every finished book again
     return {"engine": "voxcpm2", "python": python, "voice": str(sample),
-            "label": f"VoxCPM2 ({LANGUAGES[lang]['name']} narrator)"}
+            "label": "BBC Documentary (Male)" if lang == "en" else f"VoxCPM2 ({LANGUAGES[lang]['name']} narrator)"}
 
 
 def voice_table(langs, installed, python_of, samples: set[str] | None = None, data: Path | None = None) -> dict:
@@ -256,11 +257,13 @@ def name(lang: str) -> str:
     return LANGUAGES.get(lang, {}).get("name", lang)
 
 
-def missing(lang: str) -> str:
+def missing(lang: str | None) -> str:
     """For the phone, in plain words, when it asks for a language this server does not have."""
-    n = name(lang) if lang in LANGUAGES else f"the language “{lang}”"
-    return (f"This server has no {n}. Add it by opening the server's installer again and ticking it, "
-            "or sync this story on the phone.")
+    if lang in LANGUAGES:
+        return (f"This server has no {name(lang)}. Add it by opening the server's installer again and ticking it, "
+                "or sync this story on the phone.")
+    which = f"the language “{lang}”" if lang else "that language"
+    return f"This server does not have {which}. Sync this story on the phone instead."  # the installer has not got it either
 
 
 def no_voice(lang: str) -> str:

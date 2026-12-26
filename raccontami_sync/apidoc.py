@@ -24,6 +24,7 @@ TAGS = [
     {"name": "Connect", "description": "Finding the server and checking the token."},
     {"name": "Sync an audiobook", "description": "Sending an audiobook and its text to be timed word by word."},
     {"name": "Narrate a text", "description": "Sending a text to be read aloud, and downloading the audio."},
+    {"name": "Voices", "description": "The voices a text can be read with: listing and hearing them, designing one, choosing a language's default."},
     {"name": "Jobs", "description": "Following a sync or a narration and getting its sync file."},
     {"name": "Reading positions", "description": "Where a reader stopped, shared between their devices."},
     {"name": "Library", "description": "A copy of each finished story, so another device gets it without syncing or narrating again."},
@@ -50,9 +51,53 @@ class Hello(_Doc):
 
 
 class Voice(_Doc):
-    id: str = Field(description="What `cast` in a narration uses.")
-    label: str
-    gender: str
+    id: str = Field(description="What `voice` and `cast` in a narration use.")
+    label: str = Field(description="Its name, to show.")
+    gender: Optional[str] = Field(None, description="`m`, `f`, or null when nobody said.")
+    depth: Optional[float] = Field(None, description="From 0 to 1, within the gender's natural range: a man's from a light tenor to a "
+                                                     "deep bass-baritone, a woman's from a bright soprano to a warm alto. Null when nobody said.")
+    style: Optional[float] = Field(None, description="From 0 (a storyteller) to 1 (a documentary commentator). Null when nobody said.")
+    pace: Optional[float] = Field(None, description="From 0 (unhurried) to 1 (brisk). Null when nobody said.")
+    default: bool = Field(False, description="The one voice that reads the language when a narration names none.")
+    builtin: bool = Field(False, description="It comes with the server.")
+    custom: bool = Field(False, description="It was designed with `POST /v1/voices/design`, and can be deleted.")
+
+
+class LanguageVoices(_Doc):
+    default: str = Field(description="The id of the voice with `default`; empty when the language has no voices to choose from.")
+    engine: str = Field(description="The voice model that reads the language: `voxcpm2` has voices to choose from, `qwen3` has one.")
+    canDesign: bool = Field(description="Whether `POST /v1/voices/design` takes this language.")
+    voices: list[Voice] = Field(description="The default first, then those of the server, the designed ones and the language's own clips.")
+
+
+class VoicesResponse(_Doc):
+    languages: dict[str, LanguageVoices] = Field(description="The languages the server narrates, by code.")
+
+
+class DesignVoice(_Doc):
+    lang: str = Field(description="The language of the sample it reads: one with `canDesign`. The voice can then read the others too.",
+                      examples=["en"])
+    gender: Literal["m", "f"]
+    depth: float = Field(ge=0, le=1, description="See Voice.", examples=[0.6])
+    style: float = Field(ge=0, le=1, description="See Voice.", examples=[0.2])
+    pace: float = Field(ge=0, le=1, description="See Voice.", examples=[0.5])
+    label: Optional[str] = Field(None, max_length=80, description="Its name. Left out or empty: one made from the other fields.")
+    seed: Optional[int] = Field(None, ge=0, lt=2 ** 32, description="The same seed and fields give the same voice. Left out: a new voice each time.")
+
+
+class SetDefaultVoice(_Doc):
+    lang: str = Field(examples=["en"])
+    voice: str = Field(description="The id of one of the language's voices, or empty for the built-in one.", examples=["warm-female"])
+
+
+class DefaultVoiceAnswer(_Doc):
+    lang: str
+    default: str = Field(description="The id of the voice that reads the language now.")
+    label: str = Field(description="Its name.")
+
+
+class DeletedVoice(_Doc):
+    deleted: str = Field(description="The voice's id.")
 
 
 class LibrarySize(_Doc):
@@ -72,13 +117,15 @@ class Health(_Doc):
         [], description="What this server can do besides the first version of the API; ignore a name you do not know. "
                         "`libraryCode`: a story in the library may have a `code` file. `syncSilent`: a sync takes `silent`. "
                         "`notes`: the `/v1/notes` routes. `groups`: the `/v1/groups` routes. `libraryPictures`: a story in "
-                        "the library may have a `pictures` file. Absent on an older server, which has none of them.",
-        examples=[["libraryCode", "syncSilent", "notes", "groups", "libraryPictures"]])
+                        "the library may have a `pictures` file. `voiceChoice`: the `/v1/voices` routes, all fields of a voice, "
+                        "and `voice` in a narration. Absent on an older server, which has none of them.",
+        examples=[["libraryCode", "syncSilent", "notes", "groups", "libraryPictures", "voiceChoice"]])
     queue: int = Field(description="Syncs waiting.")
     languages: list[str] = Field(description="The languages the server syncs, as codes like `en`.")
     narration: dict[str, str] = Field(description="The languages the server narrates, each with the label of its voice.")
     voices: dict[str, list[Voice]] = Field(
-        description="Further voices a narrator can be given, per language. A language missing here has one voice.")
+        description="The voices a text or a narrator can be given, per language. The one with `default` is last here, for older apps, "
+                    "and first in `GET /v1/voices`: go by `default`, not by the order. A language missing here has one voice.")
     library: Optional[LibrarySize] = Field(None, description="Absent when the server keeps no library.")
     freeBytes: Optional[int] = Field(None, description="For the server's page.")
     gpuShare: Optional[int] = Field(None, description="For the server's page.")
@@ -140,6 +187,10 @@ class Narration(_Doc):
                           "Send it with `cast`, or neither: one voice then reads everything.")
     cast: Optional[dict[str, str]] = Field(
         None, description="`{\"<narrator>\": \"<voice id>\"}`, with ids from `voices` in `GET /v1/health`.")
+    voice: Optional[str] = Field(
+        None, max_length=60, description="The id of the voice that reads it, from `voices` in `GET /v1/health`: also the parts of narrators "
+                                         "without one in `cast`. Left out or empty: the language's default. Part of the job's id. Needs "
+                                         "`voiceChoice` in `capabilities`: an older server ignores it.", examples=["bbc-female"])
     title: Optional[str] = Field(None, description="Shown on the server's page. Not part of the job's id.")
     device: Optional[str] = Field(None, description="Shown on the server's page. Not part of the job's id.")
 
@@ -387,10 +438,10 @@ class Deleted(_Doc):
 
 # where an optional field is left out rather than null: in requests (the routes refuse null) and in the sync file
 NEVER_NULL = ("SyncMeta", "Narration", "PositionIn", "RemoveLanguage", "AddLanguage", "SyncFile", "Story", "StoryFiles", "FileSource",
-              "NoteItem", "PutBookNotes", "BookGroupItem")
+              "NoteItem", "PutBookNotes", "BookGroupItem", "DesignVoice")
 SERVERS = [{"url": "https://192.168.1.20:8765", "description": "An example: the address in the server's window"}]
 
-MODELS = [Error, Hello, Voice, LibrarySize, Health, Partial, Job, SyncMeta, SyncUpload, Narration, AudioGap, TextGap, Correction,
+MODELS = [Error, Hello, Voice, LanguageVoices, VoicesResponse, DesignVoice, SetDefaultVoice, DefaultVoiceAnswer, DeletedVoice, LibrarySize, Health, Partial, Job, SyncMeta, SyncUpload, Narration, AudioGap, TextGap, Correction,
           SyncFile, PositionIn, Place, Position, Positions,
           StoredFile, StoryAudio, StoryFiles, Story, StoryWithPosition, Mark, Shelf, KeptStory, GoneStory, FileSource,
           NoteItem, DeletedNoteItem, NotesSummary, NotesList, BookNotes, PutBookNotes, DeletedNotes,

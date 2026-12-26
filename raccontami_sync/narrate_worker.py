@@ -68,6 +68,18 @@ def level(wav: np.ndarray, sr: int, target: float = 0.1) -> np.ndarray:
     return out
 
 
+def fade(wav: np.ndarray, sr: int, seconds: float = 0.005) -> np.ndarray:
+    """Softens both ends: a piece that starts or stops away from zero clicks next to the silence around it."""
+    n = min(int(seconds * sr), len(wav) // 2)
+    if n == 0:
+        return wav
+    out = wav.astype(np.float32)  # a copy
+    ramp = np.linspace(0.0, 1.0, n, dtype=np.float32)
+    out[:n] *= ramp
+    out[-n:] *= ramp[::-1]
+    return out
+
+
 def plausible(seconds: float, text: str) -> bool:
     """Rejects runaway or truncated takes: speech is roughly 8 to 25 characters a second."""
     chars = max(1, len(text))
@@ -141,9 +153,8 @@ def main(job: Path) -> None:
                 wav = take
                 break
             wav = take if wav is None else wav
-        wav = trim(wav, voice.sr)
-        if clips:  # several voices in one story: the same loudness for all
-            wav = level(wav, voice.sr)
+        # every voice at the same loudness, whether they take turns in a story or each has a book of its own
+        wav = fade(level(trim(wav, voice.sr), voice.sr), voice.sr)
         tmp = out / f"{p['i']:05d}.tmp"
         with wave.open(str(tmp), "wb") as w:
             w.setnchannels(1)

@@ -1,0 +1,604 @@
+"""The voices a text can be read with (raccontami_sync/voices.py) and their routes."""
+
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+from unittest import mock
+
+from raccontami_sync import languages, paths, voices
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_languages import APP_UNREACHABLE_MARKS  # noqa: E402
+from test_uploads import MISSING, run_in_a_home  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[1]
+STEPS = (0.0, 0.34, 0.35, 0.69, 0.70, 1.0)
+
+
+class StandardLibraryTest(unittest.TestCase):
+    def test_the_module_needs_no_package(self):
+        blocked = "import sys; sys.modules.update(dict.fromkeys(('numpy', 'torch', 'fastapi', 'soundfile', 'pydantic'))); import raccontami_sync.voices"
+        done = subprocess.run([sys.executable, "-S", "-c", blocked], cwd=REPO, capture_output=True, text=True, check=False,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self.assertEqual((0, ""), (done.returncode, done.stderr))
+
+
+class DescribeTest(unittest.TestCase):
+    def every(self, gender):
+        return [voices.describe(gender, d, s, p).lower() for d in STEPS for s in STEPS for p in STEPS]
+
+    def test_no_voice_is_asked_to_crackle(self):
+        said = " ".join(self.every("m") + self.every("f"))
+        self.assertEqual([], [w for w in ("rough", "raspy", "gravelly", "hoarse") if w in said])
+
+    def test_a_womans_voice_is_never_asked_to_be_deep(self):
+        said = " ".join(self.every("f"))
+        self.assertEqual([], [w for w in ("deep", "bass", "baritone", "low-pitched") if w in said])
+
+    def test_each_slider_has_three_steps(self):
+        self.assertEqual(27, len(set(self.every("m"))))
+
+    def test_the_steps_change_at_035_and_070(self):
+        said = [voices.describe("m", d, 0, 0) for d in STEPS]
+        self.assertEqual([True, False, True, False, True], [a == b for a, b in zip(said, said[1:])])
+
+    def test_the_lowest_man_is_deep(self):
+        self.assertIn("deep", voices.describe("m", 1, 0, 0).lower())
+
+    def test_a_number_out_of_range_counts_as_the_nearest(self):
+        self.assertEqual(voices.describe("f", 1, 0, 1), voices.describe("f", 7, -3, 2))
+
+    def test_another_gender_is_refused(self):
+        self.assertRaises(ValueError, voices.describe, "x", 0.5, 0.5, 0.5)
+
+    def test_not_a_number_is_refused(self):
+        self.assertRaises(ValueError, voices.describe, "m", float("nan"), 0.5, 0.5)
+
+    def test_a_voice_nobody_named_is_named_by_its_sliders(self):
+        self.assertEqual("Deep Storyteller, unhurried (Male)", voices.auto_label("m", 1, 0, 0))
+
+    def test_an_id_made_from_any_name_is_safe(self):
+        for label in ("Nonna Pina!", "Ünïcode", "物語", "-" * 80, "a" * 80, ""):
+            self.assertRegex(voices.new_id(label), voices.SAFE_ID)
+
+
+class ShippedTest(unittest.TestCase):
+    """What the repository ships."""
+
+    def test_the_file_beside_the_clips_says_the_same(self):
+        self.assertEqual(voices.PRESETS, json.loads((paths.VOICES / "presets" / "voices.json").read_text(encoding="utf-8")))
+
+    def test_every_clip_is_there(self):
+        self.assertEqual([], [k for k, p in voices.PRESETS.items() if not (paths.VOICES / p["file"]).is_file()])
+
+    def test_every_clip_is_48_khz_mono_16_bit(self):
+        found = set()
+        for p in voices.PRESETS.values():
+            with wave.open(str(paths.VOICES / p["file"]), "rb") as w:
+                found.add((w.getnchannels(), w.getsampwidth(), w.getframerate()))
+        self.assertEqual({(1, 2, 48000)}, found)
+
+    def test_every_clip_has_the_length_a_voice_needs(self):
+        for name, p in voices.PRESETS.items():
+            with wave.open(str(paths.VOICES / p["file"]), "rb") as w:
+                self.assertTrue(7.5 <= w.getnframes() / w.getframerate() <= 15, name)
+
+
+class Shelf(unittest.TestCase):
+    """An empty data folder and a repository's voices folder with every shipped clip."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data, self.repo = Path(tmp.name) / "data", Path(tmp.name) / "voices"
+        for p in voices.PRESETS.values():
+            self.clip(self.repo / p["file"])
+        self.data.mkdir()
+        patch = mock.patch.object(paths, "VOICES", self.repo)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def clip(self, path, info=None):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"RIFF")
+        if info is not None:
+            (path.parent / "voices.json").write_text(json.dumps({path.stem: info}), encoding="utf-8")
+        return path
+
+    def custom(self, voice_id="custom-mine-abc123", **more):
+        self.clip(self.data / "voices" / "custom" / f"{voice_id}.wav")
+        return voices.save_custom(self.data, voice_id, {"label": "Mine", "gender": "f", "depth": 0.1, "style": 0.2, "pace": 0.3, **more})
+
+    def ids(self, lang, base=None):
+        return [v["id"] for v in voices.catalog(self.data, lang, base)]
+
+
+class CatalogTest(Shelf):
+    SHARED = ["bbc-male", "bbc-female", "deep-male", "normal-male", "warm-female", "normal-female"]
+
+    def test_english_has_the_shared_voices_its_own_first(self):
+        self.assertEqual(self.SHARED, self.ids("en"))
+
+    def test_italian_has_its_narrator_first_then_the_shared_voices(self):
+        self.assertEqual(["it-default"] + self.SHARED, self.ids("it"))
+
+    def test_a_narrator_made_here_is_its_languages_default(self):
+        self.clip(self.data / "narrators" / "voxcpm2_tr_ref.wav")
+        first = voices.catalog(self.data, "tr")[0]
+        self.assertEqual(("tr-default", "Turkish Narrator", True, True), (first["id"], first["label"], first["default"], first["builtin"]))
+
+    def test_designed_voices_come_before_the_languages_own_clips(self):
+        self.custom()
+        self.clip(self.data / "voices" / "it" / "nonna.wav")
+        self.assertEqual(["custom-mine-abc123", "nonna"], self.ids("it")[-2:])
+
+    def test_a_designed_voice_reads_every_language(self):
+        self.custom()
+        self.assertIn("custom-mine-abc123", self.ids("en"))
+
+    def test_a_languages_clip_is_only_for_that_language(self):
+        self.clip(self.data / "voices" / "it" / "nonna.wav")
+        self.assertNotIn("nonna", self.ids("en"))
+
+    def test_a_clip_from_before_keeps_its_name_and_has_no_sliders(self):
+        self.clip(self.data / "voices" / "it" / "nonna.wav", {"label": "Nonna", "gender": "f"})
+        self.assertEqual({"id": "nonna", "label": "Nonna", "gender": "f", "depth": None, "style": None, "pace": None,
+                          "default": False, "builtin": False, "custom": False}, voices.public(voices.by_id(self.data, "it")["nonna"]))
+
+    def test_a_clip_with_a_name_of_any_kind_is_still_a_voice(self):
+        self.clip(self.data / "voices" / "it" / "La Nonna.wav")
+        self.assertIn("La Nonna", self.ids("it"))
+
+    def test_an_id_is_there_once_and_the_shipped_voice_keeps_it(self):
+        self.clip(self.data / "voices" / "it" / "deep-male.wav")
+        found = [v for v in voices.catalog(self.data, "it") if v["id"] == "deep-male"]
+        self.assertEqual([True], [v["builtin"] for v in found])
+
+    def test_a_voice_without_its_clip_is_left_out(self):
+        (self.repo / "presets" / "deep-male.wav").unlink()
+        self.assertNotIn("deep-male", self.ids("en"))
+
+    def test_a_damaged_voices_json_counts_as_nothing_said(self):
+        self.custom()
+        (self.data / "voices" / "custom" / "voices.json").write_text("{", encoding="utf-8")
+        self.assertIsNone(voices.by_id(self.data, "en")["custom-mine-abc123"]["gender"])
+
+    def test_a_clip_given_in_voices_json_is_the_default(self):
+        mine = self.clip(self.data / "mine.wav")
+        first = voices.catalog(self.data, "en", {"voice": str(mine), "label": "My narrator"})[0]
+        self.assertEqual(("en-default", "My narrator", False, str(mine)), (first["id"], first["label"], first["builtin"], first["voice"]))
+
+    def test_the_built_in_voice_stays_beside_a_clip_given_in_voices_json(self):
+        mine = self.clip(self.data / "mine.wav")
+        self.assertIn("bbc-male", self.ids("en", {"voice": str(mine)}))
+
+    def test_the_voices_of_all_languages_have_no_default(self):
+        self.assertFalse(any(v["default"] for v in voices.by_id(self.data).values()))
+
+
+class DefaultTest(Shelf):
+    def test_a_chosen_voice_comes_first(self):
+        voices.write_default(self.data, "it", "warm-female")
+        self.assertEqual("warm-female", self.ids("it")[0])
+
+    def test_the_built_in_voice_is_still_offered_after_another_is_chosen(self):
+        voices.write_default(self.data, "it", "warm-female")
+        self.assertIn("it-default", self.ids("it"))
+
+    def test_there_is_one_default(self):
+        voices.write_default(self.data, "it", "warm-female")
+        self.assertEqual(["warm-female"], [v["id"] for v in voices.catalog(self.data, "it") if v["default"]])
+
+    def test_another_language_keeps_its_own(self):
+        voices.write_default(self.data, "it", "warm-female")
+        self.assertEqual("bbc-male", self.ids("en")[0])
+
+    def test_an_empty_choice_goes_back_to_the_built_in_voice(self):
+        voices.write_default(self.data, "it", "warm-female")
+        voices.write_default(self.data, "it", "")
+        self.assertEqual({}, voices.read_defaults(self.data))
+
+    def test_a_chosen_voice_that_is_gone_counts_as_none(self):
+        voices.write_default(self.data, "it", "custom-gone-000000")
+        self.assertEqual("it-default", self.ids("it")[0])
+
+    def test_a_damaged_file_counts_as_none(self):
+        (self.data / voices.DEFAULTS).write_text("[1]", encoding="utf-8")
+        self.assertEqual({}, voices.read_defaults(self.data))
+
+
+class DeleteTest(Shelf):
+    ID = "custom-mine-abc123"
+
+    def test_its_clip_and_preview_are_deleted(self):
+        self.custom()
+        files = [self.data / "voices" / "custom" / f"{self.ID}.wav", self.clip(self.data / "voices" / ".previews" / f"{self.ID}.m4a")]
+        voices.delete_custom(self.data, self.ID)
+        self.assertEqual([], [f for f in files if f.exists()])
+
+    def test_what_was_written_of_the_others_stays(self):
+        self.custom()
+        self.custom("custom-other-abc123")
+        voices.delete_custom(self.data, self.ID)
+        self.assertEqual(["custom-other-abc123"], list(json.loads((self.data / "voices" / "custom" / "voices.json").read_text(encoding="utf-8"))))
+
+    def test_it_is_no_longer_a_default(self):
+        self.custom()
+        voices.write_default(self.data, "it", self.ID)
+        voices.write_default(self.data, "en", "deep-male")
+        voices.delete_custom(self.data, self.ID)
+        self.assertEqual({"en": "deep-male"}, voices.read_defaults(self.data))
+
+    def test_nothing_else_can_be_deleted(self):
+        outside = self.clip(self.data / "voices" / "it" / "nonna.wav")
+        asked = ("bbc-male", "nonna", "../it/nonna", "..\\it\\nonna", "", "custom-gone-000000")
+        self.assertEqual(([False] * 6, True), ([voices.delete_custom(self.data, i) for i in asked], outside.exists()))
+
+
+class PreviewTest(Shelf):
+    def setUp(self):
+        super().setUp()
+        self.runs = []
+
+        def ffmpeg(argv, **_):
+            self.runs.append(argv)
+            Path(argv[-1]).write_bytes(b"m4a")
+
+        patch = mock.patch.object(voices.subprocess, "run", ffmpeg)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def preview(self, lang="en", voice_id="deep-male"):
+        return voices.preview(self.data, voices.by_id(self.data, lang)[voice_id])
+
+    def test_it_is_made_once(self):
+        self.preview()
+        self.preview()
+        self.assertEqual(1, len(self.runs))
+
+    def test_it_is_made_again_when_the_clip_changes(self):
+        self.preview()
+        (self.repo / "presets" / "deep-male.wav").write_bytes(b"another clip")
+        self.preview()
+        self.assertEqual(2, len(self.runs))
+
+    def test_the_same_id_in_another_language_is_another_clip(self):
+        for lang in ("it", "es"):
+            self.clip(self.data / "voices" / lang / "nonna.wav")
+            self.preview(lang, "nonna")
+        self.assertEqual(2, len(self.runs))
+
+    def test_nothing_half_written_is_left(self):
+        with mock.patch.object(voices.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "ffmpeg")):
+            self.assertRaises(subprocess.CalledProcessError, self.preview)
+        self.assertEqual([], list((self.data / "voices" / ".previews").iterdir()))
+
+
+# the requests, tried in a Python of its own (run_in_a_home), with the voice models taken as installed and the design
+# program replaced: no model is loaded. The app's lifespan does not run, so the narrations stay in line
+_ROUTES = r"""
+import contextlib, json, os, subprocess, threading
+from pathlib import Path
+from unittest import mock
+from starlette.testclient import TestClient
+from raccontami_sync import app as server, languages, narrate, voices
+
+phone = TestClient(server.app, raise_server_exceptions=False, headers={"Authorization": "Bearer test"})
+stranger = TestClient(server.app, raise_server_exceptions=False)
+TEXT = {"lang": "en", "tokens": ["Once", "upon"], "paragraphs": [0]}
+SLIDERS = {"lang": "en", "gender": "f", "depth": 1.0, "style": 0, "pace": 0.5}
+installed = {"voxcpm2", "qwen3"}
+narrate.installed_voices = lambda: set(installed)
+real_run, designs, spoiled = subprocess.run, [], {}
+
+
+def run(argv, **more):
+    if "design_voice.py" not in str(argv[1]):
+        return real_run(argv, **more)
+    designs.append({"argv": argv[2:], "threads": more["env"].get("OMP_NUM_THREADS")})
+    if spoiled:
+        return subprocess.CompletedProcess(argv, 1, "", "network connection refused, timed out")
+    Path(argv[3]).parent.mkdir(parents=True, exist_ok=True)
+    Path(argv[3]).write_bytes((voices.paths.VOICES / "voxcpm2_en_ref.wav").read_bytes())
+    return subprocess.CompletedProcess(argv, 0, "", "")
+
+
+subprocess.run = run
+
+
+def answer(r):
+    return [r.status_code, r.json()]
+
+
+def narrate_with(**more):
+    return answer(phone.post("/v1/narrations", json={**TEXT, **more}))
+
+
+def meta(job):
+    return json.loads((server.JOBS / job[1]["id"] / "meta.json").read_text(encoding="utf-8"))
+
+
+def planned(job):
+    # the clip the narration would be read with, as its plan has it
+    folder = server.JOBS / job[1]["id"]
+    with mock.patch.object(narrate, "_run_worker", side_effect=InterruptedError):
+        try:
+            narrate.run(None, folder, server.DATA, lambda *a: None)
+        except InterruptedError:
+            pass
+    clip = Path(json.loads((folder / "plan.json").read_text(encoding="utf-8"))["voice"]["voice"]).stem
+    (folder / "plan.json").unlink()
+    return clip
+
+
+def italian_key():
+    return {k: v for k, v in narrate.voices(server.DATA)["it"].items() if k != "python"}
+
+
+out = {"health": phone.get("/v1/health").json(), "list": answer(phone.get("/v1/voices")), "italian": [italian_key()]}
+out["no_token"] = [stranger.get("/v1/voices").status_code, stranger.get("/v1/voices/bbc-male/sample").status_code,
+                   stranger.post("/v1/voices/design", json=SLIDERS).status_code,
+                   stranger.put("/v1/voices/default", json={}).status_code, stranger.delete("/v1/voices/x").status_code]
+sample = phone.get("/v1/voices/bbc-female/sample")
+out["sample"] = [sample.status_code, sample.headers["content-type"], len(sample.content) > 20_000, sample.content[4:8].decode("latin-1")]
+out["bad_samples"] = [phone.get(f"/v1/voices/{i}/sample").status_code
+                      for i in ("nobody", "..%2F..%2Ftoken", "..%5C..%5Ctoken", "bbc-male.wav")]
+out["bad_samples"].append(phone.get("/v1/voices/it-default/sample?lang=en").status_code)
+out["bad_sample"] = answer(phone.get("/v1/voices/nobody/sample"))
+out["bad_designs"] = {name: answer(phone.post("/v1/voices/design", content=json.dumps({**SLIDERS, **wrong}),
+                                                headers={"Content-Type": "application/json"})) for name, wrong in {
+    "lang": {"lang": "xx"}, "no_lang": {"lang": None}, "gender": {"gender": "x"}, "high": {"depth": 1.1}, "nan": {"pace": float("nan")},
+    "true": {"style": True}, "text": {"style": "1"}, "label": {"label": "x" * 81}, "seed": {"seed": 1.5}, "seed_low": {"seed": -1}}.items()}
+out["default_job"] = narrate_with()
+out["empty_voice_job"] = narrate_with(voice="")
+out["named_default_job"] = narrate_with(voice="bbc-male")
+out["other_job"] = narrate_with(voice="warm-female")
+out["metas"] = [meta(out["default_job"]), meta(out["other_job"])]
+out["bad_voices"] = {str(v)[:10]: narrate_with(voice=v) for v in ("nobody", "it-default", "x" * 61, None, 3)}
+out["designed"] = answer(phone.post("/v1/voices/design", json={**SLIDERS, "label": "  Zia   Rosa ", "seed": 7}))
+mine = out["designed"][1]["id"]
+out["designs"] = designs[:]
+out["in_health"] = [v["id"] for v in phone.get("/v1/health").json()["voices"]["it"]]
+out["chosen"] = answer(phone.put("/v1/voices/default", json={"lang": "it", "voice": mine}))
+out["narration_label"] = phone.get("/v1/health").json()["narration"]["it"]
+out["orders"] = [[v["id"] for v in phone.get("/v1/health").json()["voices"]["it"]],
+                 [v["id"] for v in phone.get("/v1/voices").json()["languages"]["it"]["voices"]]]
+out["other_after_change"] = [phone.put("/v1/voices/default", json={"lang": "en", "voice": "deep-male"}).status_code, narrate_with(voice="warm-female")]
+phone.put("/v1/voices/default", json={"lang": "en", "voice": "bbc-male"})
+out["default_named"] = narrate_with()
+out["bad_defaults"] = [answer(phone.put("/v1/voices/default", json=b)) for b in
+                       ({"lang": "it", "voice": "nobody"}, {"lang": "it"}, {"lang": "xx", "voice": ""}, {})]
+# sent without a voice while the designed one is the default
+phone.put("/v1/voices/default", json={"lang": "en", "voice": mine})
+waiting = narrate_with(tokens=["Another", "story"])
+state = server.jobs[waiting[1]["id"]]
+out["waiting"] = {"meta": meta(waiting).get("voice"), "delete": answer(phone.delete(f"/v1/voices/{mine}"))}
+phone.put("/v1/voices/default", json={"lang": "en", "voice": "deep-male"})
+out["waiting"].update(meta_after=meta(waiting).get("voice"), planned_after=planned(waiting))
+for state.state in ("queued", "running", "held"):
+    out["waiting"][state.state] = phone.delete(f"/v1/voices/{mine}").status_code
+state.state = "queued"
+# the same as a server from before wrote it: no voice in meta.json
+old = {k: v for k, v in meta(waiting).items() if k != "voice"}
+(state.dir / "meta.json").write_text(json.dumps(old), encoding="utf-8")
+out["old"] = {"planned": planned(waiting)}
+phone.put("/v1/voices/default", json={"lang": "en", "voice": mine})
+out["old"]["delete"] = phone.delete(f"/v1/voices/{mine}").status_code
+phone.delete("/v1/jobs/" + waiting[1]["id"])
+phone.put("/v1/voices/default", json={"lang": "en", "voice": "bbc-male"})
+job = narrate_with(voice=mine)
+out["delete_in_use"] = answer(phone.delete(f"/v1/voices/{mine}"))
+phone.delete("/v1/jobs/" + job[1]["id"])
+out["delete"] = answer(phone.delete(f"/v1/voices/{mine}"))
+out["delete_again"] = answer(phone.delete(f"/v1/voices/{mine}"))
+out["delete_builtin"] = answer(phone.delete("/v1/voices/bbc-male"))
+out["delete_odd"] = phone.delete("/v1/voices/..%5Ctoken").status_code
+out["default_after_delete"] = phone.get("/v1/voices").json()["languages"]["it"]["default"]
+phone.put("/v1/voices/default", json={"lang": "it", "voice": "it-default"})
+out["italian"].append(italian_key())
+out["reset"] = answer(phone.put("/v1/voices/default", json={"lang": "it", "voice": ""}))
+# RACCONTAMI_ONE_JOB: a job that has the card and does not say "running" yet
+server.ONE_JOB, server.models.turn = True, threading.Lock()
+before = len(designs)
+with server.models.turn:
+    out["busy_turn"] = answer(phone.post("/v1/voices/design", json=SLIDERS))
+out["busy_turn_started"] = len(designs) - before
+out["free_turn"] = [phone.post("/v1/voices/design", json=SLIDERS).status_code, server.models.turn.locked()]
+spoiled["yes"] = 1
+out["failed_turn"] = [phone.post("/v1/voices/design", json=SLIDERS).status_code, server.models.turn.locked()]
+server.ONE_JOB, server.models.turn = False, contextlib.nullcontext()
+out["failed"] = answer(phone.post("/v1/voices/design", json=SLIDERS))
+with server._designing:
+    out["busy_design"] = answer(phone.post("/v1/voices/design", json=SLIDERS))
+running = next(iter(server.jobs.values()))
+running.state = "running"
+out["busy_job"] = answer(phone.post("/v1/voices/design", json=SLIDERS))
+running.state = "queued"
+installed.clear()
+installed.add("qwen3")
+out["qwen"] = {"list": answer(phone.get("/v1/voices")), "design": answer(phone.post("/v1/voices/design", json=SLIDERS)),
+               "voice": narrate_with(voice="warm-female"), "health": phone.get("/v1/health").json()["voices"]}
+installed.clear()
+out["none"] = answer(phone.post("/v1/voices/design", json=SLIDERS))
+installed.update(("voxcpm2", "qwen3"))
+(server.DATA / "voices.json").write_text(json.dumps({"en": {"speaker": "ryan", "label": "Ryan"}}), encoding="utf-8")
+out["ryan"] = narrate.voices(server.DATA)["en"]
+print("RESULT " + json.dumps(out))
+"""
+
+
+@unittest.skipIf(MISSING, f"the app needs the server's Python environment (missing: {', '.join(MISSING)})")
+class RoutesTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.out = run_in_a_home(_ROUTES)
+
+    def test_health_says_voices_can_be_chosen(self):
+        self.assertIn("voiceChoice", self.out["health"]["capabilities"])
+
+    def test_health_has_every_field_of_a_voice(self):
+        self.assertEqual({"id": "bbc-male", "label": "BBC Documentary (Male)", "gender": "m", "depth": 0.65, "style": 1.0, "pace": 0.55,
+                          "default": True, "builtin": True, "custom": False}, self.out["health"]["voices"]["en"][-1])
+
+    def test_no_path_of_the_server_is_told(self):
+        self.assertNotIn(".wav", json.dumps([self.out["health"], self.out["list"], self.out["designed"]]))
+
+    def test_the_list_has_the_voices_of_health_with_the_default_first(self):
+        moved = {lang: known[-1:] + known[:-1] for lang, known in self.out["health"]["voices"].items()}
+        self.assertEqual(moved, {k: v["voices"] for k, v in self.out["list"][1]["languages"].items()})
+
+    def test_health_has_the_default_last_for_older_apps(self):
+        # apps up to 0.9.3 give narrator 1 the default, unnamed, and narrator 2 the first voice of this list
+        for lang, known in self.out["health"]["voices"].items():
+            self.assertEqual([False] * (len(known) - 1) + [True], [v["default"] for v in known], lang)
+
+    def test_a_chosen_default_is_last_in_health_and_first_in_the_list(self):
+        mine = self.out["designed"][1]["id"]
+        self.assertEqual((mine, mine), (self.out["orders"][0][-1], self.out["orders"][1][0]))
+
+    def test_the_list_says_what_reads_a_language(self):
+        english = self.out["list"][1]["languages"]["en"]
+        self.assertEqual(("bbc-male", "voxcpm2", True), (english["default"], english["engine"], english["canDesign"]))
+
+    def test_every_route_needs_the_token(self):
+        self.assertEqual([401] * 5, self.out["no_token"])
+
+    def test_a_sample_is_an_mp4_file(self):
+        self.assertEqual([200, "audio/mp4", True, "ftyp"], self.out["sample"])
+
+    def test_a_sample_of_no_voice_is_404(self):
+        self.assertEqual([404] * 5, self.out["bad_samples"])
+
+    def test_a_design_that_does_not_fit_is_400(self):
+        self.assertEqual({k: 400 for k in self.out["bad_designs"]}, {k: v[0] for k, v in self.out["bad_designs"].items()})
+
+    def test_a_designed_voice_is_answered_as_a_voice(self):
+        status, voice = self.out["designed"][0], dict(self.out["designed"][1])
+        self.assertRegex(voice.pop("id"), r"^custom-zia-rosa-[0-9a-f]{6}$")
+        self.assertEqual((200, {"label": "Zia Rosa", "gender": "f", "depth": 1.0, "style": 0.0, "pace": 0.5, "default": False,
+                                "builtin": False, "custom": True}), (status, voice))
+
+    def test_the_design_program_gets_the_description_and_the_seed(self):
+        argv = self.out["designs"][0]["argv"]
+        self.assertEqual((voices.describe("f", 1, 0, 0.5), "7"), (argv[argv.index("--description") + 1], argv[argv.index("--seed") + 1]))
+
+    def test_the_design_program_leaves_the_processor_alone(self):
+        self.assertEqual("2", self.out["designs"][0]["threads"])
+
+    def test_a_design_that_does_not_fit_starts_nothing(self):
+        self.assertEqual(1, len(self.out["designs"]))
+
+    def test_a_designed_voice_is_offered_for_every_language(self):
+        self.assertIn(self.out["designed"][1]["id"], self.out["in_health"])
+
+    def test_a_design_that_fails_is_500(self):
+        self.assertEqual(500, self.out["failed"][0])
+
+    def test_one_voice_is_designed_at_a_time(self):
+        self.assertEqual(409, self.out["busy_design"][0])
+
+    def test_no_voice_is_designed_while_a_job_runs(self):
+        self.assertEqual(409, self.out["busy_job"][0])
+
+    def test_a_design_does_not_wait_for_the_card_when_one_job_runs_at_a_time(self):
+        self.assertEqual((409, 0), (self.out["busy_turn"][0], self.out["busy_turn_started"]))
+
+    def test_a_design_gives_the_card_back(self):
+        self.assertEqual([[200, False], [500, False]], [self.out["free_turn"], self.out["failed_turn"]])
+
+    def test_a_design_without_a_language_is_told_so_in_plain_words(self):
+        self.assertIn("that language", self.out["bad_designs"]["no_lang"][1]["detail"])
+
+    def test_no_voice_is_designed_without_the_voice_model(self):
+        self.assertEqual(409, self.out["none"][0])
+
+    def test_a_chosen_default_is_answered_and_reads_the_language(self):
+        mine = self.out["designed"][1]["id"]
+        self.assertEqual(([200, {"lang": "it", "default": mine, "label": "Zia Rosa"}], "Zia Rosa"),
+                         (self.out["chosen"], self.out["narration_label"]))
+
+    def test_a_default_that_does_not_fit_is_400(self):
+        self.assertEqual([400] * 4, [r[0] for r in self.out["bad_defaults"]])
+
+    def test_a_reset_gives_the_built_in_voice(self):
+        self.assertEqual([200, {"lang": "it", "default": "it-default", "label": "Italian Narrator"}], self.out["reset"])
+
+    def test_the_italian_voice_is_said_as_before_in_a_narrations_id(self):
+        # part of the hash of every Italian narration: a change here narrates finished books again
+        before = {"engine": "voxcpm2", "voice": str(languages.SAMPLES_DIR / "voxcpm2_it_ref.wav"), "label": "VoxCPM2 (Italian narrator)"}
+        self.assertEqual([before, before], self.out["italian"])
+
+    def test_no_voice_and_an_empty_one_are_the_same_narration(self):
+        self.assertEqual(self.out["default_job"][1]["id"], self.out["empty_voice_job"][1]["id"])
+
+    def test_a_named_voice_is_another_narration(self):
+        self.assertEqual(3, len({self.out[k][1]["id"] for k in ("default_job", "named_default_job", "other_job")}))
+
+    def test_a_named_voice_is_the_same_narration_after_another_default(self):
+        self.assertEqual([200, self.out["other_job"][1]["id"]], [self.out["other_after_change"][0], self.out["other_after_change"][1][1]["id"]])
+
+    def test_the_built_in_voice_chosen_by_name_keeps_the_narrations(self):
+        self.assertEqual(self.out["default_job"][1]["id"], self.out["default_named"][1]["id"])
+
+    def test_the_job_keeps_its_voice_also_when_none_was_named(self):
+        self.assertEqual(["bbc-male", "warm-female"], [m.get("voice") for m in self.out["metas"]])
+
+    def test_a_narration_sent_without_a_voice_keeps_the_default_of_then(self):
+        mine, waiting = self.out["designed"][1]["id"], self.out["waiting"]
+        self.assertEqual([mine] * 3, [waiting["meta"], waiting["meta_after"], waiting["planned_after"]])
+
+    def test_the_default_a_waiting_narration_was_sent_with_is_kept(self):
+        self.assertEqual(409, self.out["waiting"]["delete"][0])
+
+    def test_it_is_kept_after_another_default_in_every_unfinished_state(self):
+        self.assertEqual([409] * 3, [self.out["waiting"][s] for s in ("queued", "running", "held")])
+
+    def test_a_waiting_narration_of_an_older_server_is_read_by_the_default_of_now(self):
+        self.assertEqual({"planned": "deep-male", "delete": 409}, self.out["old"])
+
+    def test_a_voice_the_language_does_not_have_is_400(self):
+        self.assertEqual([400] * 5, [r[0] for r in self.out["bad_voices"].values()])
+
+    def test_a_voice_an_unfinished_narration_needs_is_kept(self):
+        self.assertEqual(409, self.out["delete_in_use"][0])
+
+    def test_a_designed_voice_is_deleted_once(self):
+        self.assertEqual([[200, {"deleted": self.out["designed"][1]["id"]}], 404], [self.out["delete"], self.out["delete_again"][0]])
+
+    def test_a_language_goes_back_to_its_voice_when_the_chosen_one_is_deleted(self):
+        self.assertEqual("it-default", self.out["default_after_delete"])
+
+    def test_a_built_in_voice_cannot_be_deleted(self):
+        self.assertEqual([400, 404], [self.out["delete_builtin"][0], self.out["delete_odd"]])
+
+    def test_a_language_read_by_qwen_has_nothing_to_choose(self):
+        self.assertEqual({"default": "", "engine": "qwen3", "canDesign": False, "voices": []}, self.out["qwen"]["list"][1]["languages"]["en"])
+
+    def test_a_language_read_by_qwen_takes_no_voice(self):
+        self.assertEqual([400, 400, {}], [self.out["qwen"]["design"][0], self.out["qwen"]["voice"][0], self.out["qwen"]["health"]])
+
+    def test_a_speaker_chosen_in_voices_json_still_reads_english(self):
+        self.assertEqual(("qwen3", "ryan"), (self.out["ryan"]["engine"], self.out["ryan"]["speaker"]))
+
+    def test_no_error_holds_a_word_the_app_takes_for_an_unreachable_server(self):
+        said = []
+
+        def walk(x):
+            if isinstance(x, dict):
+                said.extend([x["detail"].lower()] if isinstance(x.get("detail"), str) else [])
+                x = list(x.values())
+            for v in x if isinstance(x, list) else []:
+                walk(v)
+
+        walk(self.out)
+        self.assertGreater(len(said), 20)
+        self.assertEqual([], [(m, s) for s in said for m in APP_UNREACHABLE_MARKS if m in s])
+
+
+if __name__ == "__main__":
+    unittest.main()

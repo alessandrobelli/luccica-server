@@ -30,7 +30,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import gpu_share, paths
+from . import gpu_share, voices as voiceshelf
 from .jsonfile import read_json, write_json
 from .pipeline import ALIGN_MODELS, SR, Models, Progress, Result, fill_missing
 from .textnorm import norm_parts
@@ -63,38 +63,65 @@ def installed_voices() -> set[str]:
     return {v for v in languages.VOICE_MODELS if envs.installed(HOME, TTS, languages.VOICE_MODELS[v]["env"], PACKAGED)}
 
 
-def voices(data: Path) -> dict:
-    """The voice of each installed language that one of the installed voice models can speak (see
-    languages.py), overridable per language in <data>/voices.json. A narrator made on this computer is in
-    <data>/narrators/."""
-    out = languages.voice_table(languages.enabled(os.environ), installed_voices(), _voice_python, data=data)
+def _for_qwen(given: dict) -> bool:
+    """Whether a language's lines in voices.json were written for Qwen3-TTS (a speaker, or one of its models), without
+    saying so: English was read by it before VoxCPM2 was."""
+    return "engine" not in given and ("speaker" in given or "qwen" in str(given.get("model", "")).lower())
+
+
+def _base_voices(data: Path) -> dict:
+    """The voice of each language when none was chosen in the app: the built-in one, or what voices.json says."""
+    installed = installed_voices()
+    out = languages.voice_table(languages.enabled(os.environ), installed, _voice_python, data=data)
     f = data / "voices.json"
     if f.exists():
         for lang, v in json.loads(f.read_text(encoding="utf-8")).items():
+            if lang in out and out[lang]["engine"] != "qwen3" and "qwen3" in installed \
+                    and "qwen3" in languages.LANGUAGES[lang]["voices"] and _for_qwen(v):
+                out[lang] = languages.voice_config(lang, "qwen3", _voice_python("qwen3"), data)
             out.setdefault(lang, {}).update(v)
     return out
 
 
-def voice_library(data: Path, lang: str) -> dict:
-    """The voices a narrator can be given besides the language's own, by id.
+def with_voice(config: dict, voice: dict) -> dict:
+    """What the worker needs to speak with another voice of the library."""
+    return {**config, "voice": voice["voice"], "label": voice["label"]}
 
-    Each is a clip of a few seconds of clean speech: the .wav files in <repo>/voices/<lang>/ and in
-    <data>/voices/<lang>/ (the file name without .wav is the id). A voices.json beside them may
-    say more: {"<id>": {"label": "Anna", "gender": "f"}}. Only a voice that clones from a clip
-    (VoxCPM2) can use them."""
-    if voices(data).get(lang, {}).get("engine") != "voxcpm2":
-        return {}
-    out = {}
-    for folder in (paths.VOICES / lang, data / "voices" / lang):
-        if not folder.is_dir():
-            continue
-        info = read_json(folder / "voices.json")
-        info = info if isinstance(info, dict) else {}
-        for clip in sorted(folder.glob("*.wav")):
-            more = info.get(clip.stem) if isinstance(info.get(clip.stem), dict) else {}
-            out[clip.stem] = {"voice": str(clip), "label": str(more.get("label", clip.stem)),
-                              "gender": more.get("gender") if more.get("gender") in ("f", "m") else None}
+
+def voices(data: Path) -> dict:
+    """The voice of each installed language that one of the installed voice models can speak (see
+    languages.py), overridable per language in <data>/voices.json. A narrator made on this computer is in
+    <data>/narrators/. A voice chosen as the language's default (voices.py) comes before both."""
+    out = _base_voices(data)
+    for lang, chosen in voiceshelf.read_defaults(data).items():
+        base = out.get(lang)
+        # the built-in voice chosen by name is the built-in voice: its narrations keep their ids
+        if base and base.get("engine") == "voxcpm2" and chosen != voiceshelf.base_id(data, lang, base):
+            voice = voiceshelf.by_id(data, lang, base).get(chosen)
+            if voice:
+                out[lang] = with_voice(base, voice)
     return out
+
+
+def voice_named(data: Path, lang: str, voice_id: str | None) -> dict | None:
+    """What the worker needs to read [lang] with the voice [voice_id], whatever the default is now; None when there is
+    no such voice. The built-in voice is said as in voices(): its label is not the one of the library."""
+    base = _base_voices(data).get(lang, {})
+    if not voice_id or base.get("engine") != "voxcpm2":
+        return None
+    if voice_id == voiceshelf.base_id(data, lang, base):
+        return base
+    found = voiceshelf.by_id(data, lang, base).get(voice_id)
+    return with_voice(base, found) if found else None
+
+
+def voice_library(data: Path, lang: str) -> dict:
+    """The voices [lang] can be read with, by id, its default first (voices.py says where they are).
+
+    Each is a clip of a few seconds of clean speech. Only a voice that clones from a clip (VoxCPM2)
+    can use them: a language read by another one has none."""
+    base = _base_voices(data).get(lang, {})
+    return voiceshelf.by_id(data, lang, base) if base.get("engine") == "voxcpm2" else {}
 
 
 # ---------------------------------------------------------------- plan
@@ -212,16 +239,22 @@ def _to_16k(wav: np.ndarray, sr: int) -> np.ndarray:
     return F.resample(torch.from_numpy(wav), sr, SR).numpy()
 
 
-def _run_worker(job: Path, voice: dict, on_piece, stop, note=lambda msg: None, share_file: Path | None = None) -> None:
-    env = voice_environ(os.environ, voice["engine"])
-    if share_file is not None:
-        env["RACCONTAMI_GPU_SHARE_FILE"] = str(share_file)  # the voice paces itself by it (gpu_share.py)
+def worker_environ(voice: str) -> dict:
+    """The same for a program that loads the voice model: where the models are, and little of the processor."""
+    env = voice_environ(os.environ, voice)
     env.update({
         "PYTHONIOENCODING": "utf-8", "OMP_NUM_THREADS": "2", "MKL_NUM_THREADS": "2",
         "HF_HOME": model_homes(env, MODELS)["HF_HOME"],
         "TORCHINDUCTOR_CACHE_DIR": str(CACHE / "inductor"),
         "TRITON_CACHE_DIR": str(CACHE / "triton"),
     })
+    return env
+
+
+def _run_worker(job: Path, voice: dict, on_piece, stop, note=lambda msg: None, share_file: Path | None = None) -> None:
+    env = worker_environ(voice["engine"])
+    if share_file is not None:
+        env["RACCONTAMI_GPU_SHARE_FILE"] = str(share_file)  # the voice paces itself by it (gpu_share.py)
     flags = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)  # Windows: never slow the desktop down
     log = open(job / "narrate.log", "a", encoding="utf-8")
     proc = subprocess.Popen([voice["python"], "-u", str(Path(__file__).with_name("narrate_worker.py")), str(job)],
@@ -314,6 +347,8 @@ def run(models: Models, job: Path, data: Path, progress: Progress, stop=lambda: 
     else:
         # the cast is settled here, with the plan: a narration that is resumed keeps its voices
         library = voice_library(data, lang)
+        # settled when the text was sent (app.create_narration); a text sent before that was so gets the default of now
+        voice = voice_named(data, lang, meta.get("voice")) or voice
         cast = {name: v for name, v in (meta.get("cast") or {}).items() if v in library}
         plan = {"voice": voice, "voices": {v: library[v]["voice"] for v in sorted(set(cast.values()))},
                 "pieces": plan_pieces(tokens, meta["paragraphs"], meta.get("start", 0), meta.get("silent", ()),
@@ -358,9 +393,10 @@ def run(models: Models, job: Path, data: Path, progress: Progress, stop=lambda: 
     def build(upto: int, audio_out: Path):
         """Encodes pieces[:upto] with their pauses into audio_out; returns (t0s, t1s, seconds)."""
         rate = _read_wav(wav_of(spoken[0]["i"]))[1] if spoken else 24000
+        bitrate = "96k" if rate >= 44100 else "64k"  # VoxCPM2 speaks at 48 kHz, Qwen3-TTS at 24
         tmp = audio_out.with_name(audio_out.stem + ".tmp.m4a")
         enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ar", str(rate), "-ac", "1", "-i", "-",
-                                "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", str(tmp)],
+                                "-c:a", "aac", "-b:a", bitrate, "-movflags", "+faststart", str(tmp)],
                                stdin=subprocess.PIPE, creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
         n = len(tokens)
         t0s: list = [None] * n

@@ -3,7 +3,7 @@ import unittest
 try:
     import numpy as np
 
-    from raccontami_sync.narrate_worker import level
+    from raccontami_sync.narrate_worker import fade, level
 except ImportError as e:  # numpy is part of the voice environments, not of the GitHub check
     raise unittest.SkipTest(f"needs numpy: {e}")
 
@@ -40,6 +40,25 @@ class LevelTest(unittest.TestCase):
 
     def test_silence_stays_silence(self):
         self.assertEqual(0.0, float(np.max(np.abs(level(np.zeros(SR, dtype=np.float32), SR)))))
+
+
+class FadeTest(unittest.TestCase):
+    def setUp(self):
+        self.loud = np.full(SR, 0.5, dtype=np.float32)
+
+    def test_a_piece_starts_and_ends_at_zero(self):
+        out = fade(self.loud, SR)
+        self.assertEqual((0.0, 0.0), (float(out[0]), float(out[-1])))
+
+    def test_only_five_milliseconds_change_at_each_end(self):
+        n = int(0.005 * SR)
+        self.assertTrue(np.array_equal(self.loud[n:-n], fade(self.loud, SR)[n:-n]))
+
+    def test_the_length_stays(self):
+        self.assertEqual(len(self.loud), len(fade(self.loud, SR)))
+
+    def test_a_piece_of_one_sample_is_left_alone(self):
+        self.assertEqual(1, len(fade(np.ones(1, dtype=np.float32), SR)))
 
 
 if __name__ == "__main__":

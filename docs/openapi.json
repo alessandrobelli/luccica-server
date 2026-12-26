@@ -679,6 +679,352 @@
         }
       }
     },
+    "/v1/voices": {
+      "get": {
+        "tags": [
+          "Voices"
+        ],
+        "summary": "Every voice, by language",
+        "description": "The languages the server narrates, each with its voices, the default one first.",
+        "operationId": "list_voices",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoicesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/voices/{voice_id}/sample": {
+      "get": {
+        "tags": [
+          "Voices"
+        ],
+        "summary": "Hear a voice",
+        "description": "The clip the voice is copied from, about ten seconds. `lang` says which voice is meant when two languages\nhave one with the same id.",
+        "operationId": "voice_sample",
+        "parameters": [
+          {
+            "name": "voice_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Voice Id"
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Lang"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "audio/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server does not have this voice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The sample could not be made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/voices/design": {
+      "post": {
+        "tags": [
+          "Voices"
+        ],
+        "summary": "Design a voice",
+        "description": "Makes a voice from a gender and three sliders, and answers when it is there: half a minute to a few\nminutes, by the graphics card. It can then read every language that has voices to choose from.",
+        "operationId": "design_voice",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DesignVoice"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Voice"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body does not fit, or the language has no voices to design",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not now: see the detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The voice could not be made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request is too large (`too large`): 4 GB for an audiobook, 16 MB for a book's notes, 64 MB for the rest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/voices/default": {
+      "put": {
+        "tags": [
+          "Voices"
+        ],
+        "summary": "Choose the voice of a language",
+        "description": "The voice of the narrations that name none, from now on. Those already sent, finished or not, keep theirs.",
+        "operationId": "set_default_voice",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetDefaultVoice"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DefaultVoiceAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The language has no voices to choose from, or not this one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request is too large (`too large`): 4 GB for an audiobook, 16 MB for a book's notes, 64 MB for the rest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/voices/{voice_id}": {
+      "delete": {
+        "tags": [
+          "Voices"
+        ],
+        "summary": "Delete a designed voice",
+        "description": "Only the voices designed from the app can be deleted. A language that had it as its default goes back to the\nbuilt-in one; finished narrations stay.",
+        "operationId": "delete_voice",
+        "parameters": [
+          {
+            "name": "voice_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Voice Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedVoice"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a designed voice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server does not have this voice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An unfinished narration is read with it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/jobs/{job_id}/audio": {
       "get": {
         "tags": [
@@ -2698,22 +3044,252 @@
       "Voice": {
         "properties": {
           "id": {
-            "description": "What `cast` in a narration uses.",
+            "description": "What `voice` and `cast` in a narration use.",
             "type": "string"
           },
           "label": {
+            "description": "Its name, to show.",
             "type": "string"
           },
           "gender": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "`m`, `f`, or null when nobody said."
+          },
+          "depth": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "From 0 to 1, within the gender's natural range: a man's from a light tenor to a deep bass-baritone, a woman's from a bright soprano to a warm alto. Null when nobody said."
+          },
+          "style": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "From 0 (a storyteller) to 1 (a documentary commentator). Null when nobody said."
+          },
+          "pace": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "From 0 (unhurried) to 1 (brisk). Null when nobody said."
+          },
+          "default": {
+            "type": "boolean",
+            "default": false,
+            "description": "The one voice that reads the language when a narration names none."
+          },
+          "builtin": {
+            "default": false,
+            "description": "It comes with the server.",
+            "type": "boolean"
+          },
+          "custom": {
+            "default": false,
+            "description": "It was designed with `POST /v1/voices/design`, and can be deleted.",
+            "type": "boolean"
           }
         },
         "required": [
           "id",
-          "label",
-          "gender"
+          "label"
         ],
         "title": "Voice",
+        "type": "object"
+      },
+      "LanguageVoices": {
+        "properties": {
+          "default": {
+            "type": "string",
+            "description": "The id of the voice with `default`; empty when the language has no voices to choose from."
+          },
+          "engine": {
+            "description": "The voice model that reads the language: `voxcpm2` has voices to choose from, `qwen3` has one.",
+            "type": "string"
+          },
+          "canDesign": {
+            "description": "Whether `POST /v1/voices/design` takes this language.",
+            "type": "boolean"
+          },
+          "voices": {
+            "description": "The default first, then those of the server, the designed ones and the language's own clips.",
+            "items": {
+              "$ref": "#/components/schemas/Voice"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "default",
+          "engine",
+          "canDesign",
+          "voices"
+        ],
+        "title": "LanguageVoices",
+        "type": "object"
+      },
+      "VoicesResponse": {
+        "properties": {
+          "languages": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LanguageVoices"
+            },
+            "description": "The languages the server narrates, by code.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "languages"
+        ],
+        "title": "VoicesResponse",
+        "type": "object"
+      },
+      "DesignVoice": {
+        "properties": {
+          "lang": {
+            "description": "The language of the sample it reads: one with `canDesign`. The voice can then read the others too.",
+            "examples": [
+              "en"
+            ],
+            "type": "string"
+          },
+          "gender": {
+            "enum": [
+              "m",
+              "f"
+            ],
+            "type": "string"
+          },
+          "depth": {
+            "description": "See Voice.",
+            "examples": [
+              0.6
+            ],
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "style": {
+            "description": "See Voice.",
+            "examples": [
+              0.2
+            ],
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "pace": {
+            "description": "See Voice.",
+            "examples": [
+              0.5
+            ],
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "label": {
+            "description": "Its name. Left out or empty: one made from the other fields.",
+            "maxLength": 80,
+            "type": "string"
+          },
+          "seed": {
+            "description": "The same seed and fields give the same voice. Left out: a new voice each time.",
+            "exclusiveMaximum": 4294967296,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "lang",
+          "gender",
+          "depth",
+          "style",
+          "pace"
+        ],
+        "title": "DesignVoice",
+        "type": "object"
+      },
+      "SetDefaultVoice": {
+        "properties": {
+          "lang": {
+            "examples": [
+              "en"
+            ],
+            "type": "string"
+          },
+          "voice": {
+            "description": "The id of one of the language's voices, or empty for the built-in one.",
+            "examples": [
+              "warm-female"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "lang",
+          "voice"
+        ],
+        "title": "SetDefaultVoice",
+        "type": "object"
+      },
+      "DefaultVoiceAnswer": {
+        "properties": {
+          "lang": {
+            "type": "string"
+          },
+          "default": {
+            "type": "string",
+            "description": "The id of the voice that reads the language now."
+          },
+          "label": {
+            "description": "Its name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lang",
+          "default",
+          "label"
+        ],
+        "title": "DefaultVoiceAnswer",
+        "type": "object"
+      },
+      "DeletedVoice": {
+        "properties": {
+          "deleted": {
+            "description": "The voice's id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "title": "DeletedVoice",
         "type": "object"
       },
       "LibrarySize": {
@@ -2779,14 +3355,15 @@
           },
           "capabilities": {
             "default": [],
-            "description": "What this server can do besides the first version of the API; ignore a name you do not know. `libraryCode`: a story in the library may have a `code` file. `syncSilent`: a sync takes `silent`. `notes`: the `/v1/notes` routes. `groups`: the `/v1/groups` routes. `libraryPictures`: a story in the library may have a `pictures` file. Absent on an older server, which has none of them.",
+            "description": "What this server can do besides the first version of the API; ignore a name you do not know. `libraryCode`: a story in the library may have a `code` file. `syncSilent`: a sync takes `silent`. `notes`: the `/v1/notes` routes. `groups`: the `/v1/groups` routes. `libraryPictures`: a story in the library may have a `pictures` file. `voiceChoice`: the `/v1/voices` routes, all fields of a voice, and `voice` in a narration. Absent on an older server, which has none of them.",
             "examples": [
               [
                 "libraryCode",
                 "syncSilent",
                 "notes",
                 "groups",
-                "libraryPictures"
+                "libraryPictures",
+                "voiceChoice"
               ]
             ],
             "items": {
@@ -2819,7 +3396,7 @@
               },
               "type": "array"
             },
-            "description": "Further voices a narrator can be given, per language. A language missing here has one voice.",
+            "description": "The voices a text or a narrator can be given, per language. The one with `default` is last here, for older apps, and first in `GET /v1/voices`: go by `default`, not by the order. A language missing here has one voice.",
             "type": "object"
           },
           "library": {
@@ -3157,6 +3734,14 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "voice": {
+            "description": "The id of the voice that reads it, from `voices` in `GET /v1/health`: also the parts of narrators without one in `cast`. Left out or empty: the language's default. Part of the job's id. Needs `voiceChoice` in `capabilities`: an older server ignores it.",
+            "examples": [
+              "bbc-female"
+            ],
+            "maxLength": 60,
+            "type": "string"
           },
           "title": {
             "description": "Shown on the server's page. Not part of the job's id.",
@@ -4343,6 +4928,10 @@
     {
       "name": "Narrate a text",
       "description": "Sending a text to be read aloud, and downloading the audio."
+    },
+    {
+      "name": "Voices",
+      "description": "The voices a text can be read with: listing and hearing them, designing one, choosing a language's default."
     },
     {
       "name": "Jobs",

@@ -49,11 +49,24 @@ class VoiceChoiceTest(unittest.TestCase):
     def test_voxcpm2_needs_a_narrator_sample_for_the_language(self):
         self.assertIsNone(languages.voice_for("tr", {"voxcpm2", "qwen3"}, samples=set()))
 
-    def test_english_and_italian_need_both_voices_as_today(self):
-        self.assertEqual({"qwen3", "voxcpm2"}, languages.voices_needed(["en", "it"]))
+    def test_english_is_read_by_voxcpm2_when_both_are_installed(self):
+        self.assertEqual("voxcpm2", languages.voice_for("en", {"voxcpm2", "qwen3"}))
 
-    def test_english_alone_needs_only_qwen(self):
-        self.assertEqual({"qwen3"}, languages.voices_needed(["en"]))
+    def test_english_falls_back_to_qwen_without_voxcpm2(self):
+        self.assertEqual("qwen3", languages.voice_for("en", {"qwen3"}, samples={"en"}))
+
+    def test_english_falls_back_to_qwen_without_its_sample(self):
+        self.assertEqual("qwen3", languages.voice_for("en", {"voxcpm2", "qwen3"}, samples=set()))
+
+    def test_english_and_italian_need_only_voxcpm2(self):
+        self.assertEqual({"voxcpm2"}, languages.voices_needed(["en", "it"]))
+
+    def test_spanish_still_needs_qwen(self):
+        self.assertEqual({"qwen3"}, languages.voices_needed(["es"]))
+
+    def test_the_english_narrator_is_the_shipped_documentary_voice(self):
+        cfg = languages.voice_config("en", "voxcpm2", python="py.exe")
+        self.assertEqual(("BBC Documentary (Male)", str(languages.SAMPLES_DIR / "voxcpm2_en_ref.wav")), (cfg["label"], cfg["voice"]))
 
     def test_the_voice_config_tells_qwen_the_language(self):
         cfg = languages.voice_config("es", "qwen3", python="py.exe")
@@ -65,7 +78,7 @@ class MadeNarratorTest(unittest.TestCase):
         self.assertEqual({"voxcpm2"}, languages.voices_needed(["tr"], samples=set()))
 
     def test_the_languages_whose_narrator_is_made_on_this_computer(self):
-        self.assertEqual(["tr"], languages.narrators_to_make(["en", "it", "tr"], samples={"it"}))
+        self.assertEqual(["tr"], languages.narrators_to_make(["en", "it", "tr"], samples={"en", "it"}))
 
     def test_a_made_narrator_is_found_in_the_data_folder(self):
         import tempfile
@@ -84,14 +97,18 @@ class MadeNarratorTest(unittest.TestCase):
 
 class VoiceTableTest(unittest.TestCase):
     def table(self, langs, installed):
-        return languages.voice_table(langs, installed, python_of=lambda v: f"{v}.exe", samples={"it"})
+        return languages.voice_table(langs, installed, python_of=lambda v: f"{v}.exe", samples={"en", "it"})
 
     def test_only_languages_with_an_installed_voice_can_be_narrated(self):
         self.assertEqual(["en"], sorted(self.table(["en", "it"], {"qwen3"}).keys() - {"it"}))
 
-    def test_english_and_italian_get_todays_voices(self):
-        t = self.table(["en", "it"], {"qwen3", "voxcpm2"})
-        self.assertEqual(("qwen3", "voxcpm2"), (t["en"]["engine"], t["it"]["engine"]))
+    def test_each_language_gets_the_voice_it_prefers(self):
+        t = self.table(["en", "it", "es"], {"qwen3", "voxcpm2"})
+        self.assertEqual(("voxcpm2", "voxcpm2", "qwen3"), (t["en"]["engine"], t["it"]["engine"], t["es"]["engine"]))
+
+    def test_english_and_italian_are_read_by_qwen_alone(self):
+        t = self.table(["en", "it"], {"qwen3"})
+        self.assertEqual(("qwen3", "qwen3"), (t["en"]["engine"], t["it"]["engine"]))
 
     def test_without_voices_nothing_is_narrated(self):
         self.assertEqual({}, self.table(["en", "es"], set()))
@@ -116,19 +133,25 @@ class MissingLanguageTest(unittest.TestCase):
         self.assertIn("Spanish", languages.missing("es"))
 
     def test_it_avoids_the_words_app_0_1_5_takes_for_an_unreachable_server(self):
-        said = (languages.missing("es") + languages.missing("xx")).lower()
+        said = "".join(languages.missing(lang) for lang in ("es", "xx", "", None)).lower()
         self.assertEqual([], [m for m in APP_UNREACHABLE_MARKS if m in said])
+
+    def test_a_language_the_server_never_heard_of_is_named(self):
+        self.assertTrue(languages.missing("xx").startswith("This server does not have the language “xx”."))
+
+    def test_no_language_at_all_is_said_in_plain_words(self):
+        for lang in ("", None):
+            self.assertTrue(languages.missing(lang).startswith("This server does not have that language."))
 
 
 class DownloadsTest(unittest.TestCase):
-    def test_english_and_italian_download_todays_four_models(self):
-        self.assertEqual({"facebook/wav2vec2-large-960h-lv60-self", "jonatasgrosman/wav2vec2-large-xlsr-53-italian",
-                          "openbmb/VoxCPM2", "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"},
-                         set(languages.downloads(["en", "it"], samples={"it"})))
+    def test_english_and_italian_download_their_word_timing_models_and_voxcpm2(self):
+        self.assertEqual({"facebook/wav2vec2-large-960h-lv60-self", "jonatasgrosman/wav2vec2-large-xlsr-53-italian", "openbmb/VoxCPM2"},
+                         set(languages.downloads(["en", "it"], samples={"en", "it"})))
 
     def test_spanish_alone_downloads_its_word_timing_model_and_qwen(self):
         self.assertEqual({"jonatasgrosman/wav2vec2-large-xlsr-53-spanish", "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"},
-                         set(languages.downloads(["es"], samples={"it"})))
+                         set(languages.downloads(["es"], samples={"en", "it"})))
 
 
 class SizesTest(unittest.TestCase):
