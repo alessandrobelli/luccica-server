@@ -26,6 +26,7 @@ import webbrowser
 
 from . import tk95
 from .serverwindow import WORDS, mark
+from .tray import languages_url
 
 TICK = 250          # ms between looks at the list
 KEEP = 2000         # log lines kept for a window opened later
@@ -181,6 +182,7 @@ class DesktopWindow:
         self.hide_button = tk95.button(buttons, look, "Hide", self._close_clicked, width=10)
         self.hide_button.pack(side="right", padx=(0, px(8)))
         tk95.button(buttons, look, "Open the page", self._open_page, width=16).pack(side="left")
+        tk95.button(buttons, look, "Add a language", self._open_languages, width=16).pack(side="left", padx=(px(8), 0))
 
         body = tk.Frame(root, bg=c["face"], padx=px(12), pady=px(10))
         body.pack(fill="both", expand=True)
@@ -341,14 +343,23 @@ class DesktopWindow:
             threading.Thread(target=self.quit_server, daemon=True).start()
 
     def _open_page(self) -> None:
+        page = self._page_now()
+        if page:
+            webbrowser.open(page)
+
+    def _open_languages(self) -> None:
+        page = self._page_now()
+        if page:
+            webbrowser.open(languages_url(page))
+
+    def _page_now(self) -> str:
         page = self.page_address()
         if self.status:
             try:
                 page = self.status()[1] or page
             except Exception:  # noqa: BLE001
                 pass
-        if page:
-            webbrowser.open(page)
+        return page
 
 
 def install(env=None) -> DesktopWindow | None:

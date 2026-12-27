@@ -531,7 +531,8 @@ async def _lifespan(_app):
                 ("Sync", f"Whisper {pipeline.WHISPER_MODEL}",
                  "Syncs and narrations take turns on the GPU (RACCONTAMI_ONE_JOB)." if ONE_JOB else ""),
                 ("Languages", ", ".join(LANG_NAMES.get(k, k) + ("" if aligners.DEFAULTS.get(k) == m else f" ({m})")
-                                        for k, m in sorted(pipeline.ALIGN_MODELS.items())), ""),
+                                        for k, m in sorted(pipeline.ALIGN_MODELS.items())),
+                 "The phone app offers these. Add more on the server's page, under Languages."),
                 ("Voices", "\n".join(f"{LANG_NAMES.get(k, k)}: {v.get('label', v['engine'])}"
                                      for k, v in voices.items()), ""),
             ]),

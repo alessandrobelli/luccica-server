@@ -40,6 +40,11 @@ def own_url(argv=None, env=None) -> str:
     return f"{scheme}://localhost:{own_port(argv, env)}/"
 
 
+def languages_url(page: str) -> str:
+    """The part of the server's page where languages are added and removed (page.html opens it by this name)."""
+    return page + "#languages"
+
+
 def lan_address() -> str | None:
     """This computer's address on the network it reaches others through: what a phone on the same
     Wi-Fi types. Nothing is sent: the system is only asked which address it would use."""
@@ -148,6 +153,7 @@ class Tray:
             Item("Show the server's window", lambda icon, item: self.window(), default=show_window,
                  visible=self.window is not None),
             Item("Open the server's page", lambda icon, item: webbrowser.open(self.url), default=show_page),
+            Item("Add or remove languages", lambda icon, item: webbrowser.open(languages_url(self.url))),
             # in a thread of its own: the window stays open as long as the reader needs it, and the icon goes on
             Item("Connect the phone (address, token, code)",
                  lambda icon, item: threading.Thread(target=_show_connect,

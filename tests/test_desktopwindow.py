@@ -7,6 +7,7 @@ import io
 import threading
 import time
 import unittest
+from unittest import mock
 
 import quiet_desktop  # noqa: F401  keeps the windows these tests open off the user's desktop
 from raccontami_sync import desktopwindow
@@ -59,6 +60,26 @@ class TapTest(unittest.TestCase):
         with desktopwindow.quiet():
             self.tap.write("13:02:11  Raccontami server 0.4.0 is running\n")
         self.assertEqual([], self.window.pending(0))
+
+
+class OpenPageTest(unittest.TestCase):
+    """What the two buttons open; the browser itself is never started."""
+
+    def opened(self, press, page="https://localhost:8799/"):
+        w = desktopwindow.DesktopWindow()
+        w.status = lambda: (("idle", ""), page)
+        with mock.patch.object(desktopwindow.webbrowser, "open") as browser:
+            press(w)
+        return [call.args[0] for call in browser.call_args_list]
+
+    def test_open_the_page_opens_its_top(self):
+        self.assertEqual(["https://localhost:8799/"], self.opened(desktopwindow.DesktopWindow._open_page))
+
+    def test_add_a_language_opens_the_languages(self):
+        self.assertEqual(["https://localhost:8799/#languages"], self.opened(desktopwindow.DesktopWindow._open_languages))
+
+    def test_without_a_page_yet_nothing_is_opened(self):
+        self.assertEqual([], self.opened(desktopwindow.DesktopWindow._open_languages, page=""))
 
 
 class InstallTest(unittest.TestCase):

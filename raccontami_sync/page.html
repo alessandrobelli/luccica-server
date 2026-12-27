@@ -55,6 +55,14 @@
   details.more summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
   details.more .facts { margin: 4px 0 4px; }
   .card .row + details.more, .card .why + details.more { margin-top: 6px; }
+  /* the way to add a language looks like the button it is, not like more details */
+  #langInstalled { margin-top: 12px; }
+  #languages:focus { outline: none; }  /* focused by the page itself, for screen readers: not something to press */
+  details.add { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+  details.add summary { background: var(--accent); color: var(--on-accent); border-radius: 999px; padding: 8px 18px; font-size: 16px; }
+  details.add summary:focus-visible { border-radius: 999px; }
+  details.add h3 { margin-top: 18px; }
+  details.add .muted.small { margin-bottom: 8px; }
   .why { margin: 0 0 10px; }
   .hint { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--page); }
   .check { display: flex; gap: 8px; align-items: center; font-weight: 400; margin: 10px 0 0; }
@@ -127,12 +135,24 @@
       </div>
     </div>
 
-    <h2 data-t="languagesHead">Languages</h2>
+    <h2 id="languages" tabindex="-1" data-t="languagesHead">Languages</h2>
     <div class="card" id="langCard">
-      <p class="muted small" data-t="langNote">The languages this server syncs and reads aloud.</p>
+      <p data-t="langNote">These languages appear in the phone app. Is one missing? Add it here.</p>
       <p id="langStatus" role="status" style="margin-top:8px" hidden></p>
       <div id="langInstalled"></div>
-      <details class="more" id="langMore"><summary data-t="langMore">Add a language</summary><div id="langOthers"></div></details>
+      <details class="more add" id="langMore" hidden><summary data-t="langMore">Add a language</summary>
+        <div id="langHere">
+          <h3 data-t="langHereHead">Add right here</h3>
+          <p class="muted small" data-t="langHereNote">Press Add and wait.</p>
+          <div id="langHereList"></div>
+        </div>
+        <div id="langInstaller">
+          <h3 data-t="langInstallerHead">Add with the installer</h3>
+          <p class="muted small"><span data-t="langInstallerNote">These need a new voice, which only the installer can download.</span>
+            <a id="langInstallerHow" href="https://github.com/alessandrobelli/luccica-server#adding-and-removing-languages" target="_blank" rel="noopener noreferrer" data-t="langInstallerHow">Where to find the installer</a></p>
+          <div id="langInstallerList"></div>
+        </div>
+      </details>
     </div>
 
     <h2 data-t="thisServer">Server</h2>
@@ -224,15 +244,20 @@ const TEXTS = {
     cause_driver: "The graphics card or its driver did not answer. Update the NVIDIA driver, restart the computer, and continue.",
     cause_network: "A model could not be downloaded. Check the internet connection of this computer and continue.",
     languagesHead: "Languages",
-    langNote: "The languages this server syncs and reads aloud. Removing one deletes its files; adding one downloads what it needs.",
-    langRemove: "Remove", langAdd: "Add", langMore: "Add a language", langNeedsInstaller: "needs the installer: open it again and tick this language",
+    langNote: "These languages appear in the phone app: for new stories, and in its settings under “Voices for new stories”. Is one missing? Add it here.",
+    langRemove: "Remove", langAdd: "Add", langMore: "Add a language",
+    langHereHead: "Add right here",
+    langHereNote: "Press Add and wait: this computer downloads a little over 1 GB. For some languages it then also makes a narrator, which takes a few more minutes.",
+    langInstallerHead: "Add with the installer",
+    langInstallerNote: "These need a new voice, which only the installer can download (about 10 GB). Stop this server, open again the program you installed it with, go to its page with the languages, tick the new one and leave the others ticked.",
+    langInstallerHow: "Where to find the installer",
     langNew: "new", langMadeHere: "narrator made on this computer", langNoVoice: "no voice yet", langOnly: "the server's only language",
     confirmRemoveLang: "Remove {0}?\n\nIts word-timing model and its narrator are deleted ({1}). Stories already on the phone stay there. It can be added again later.",
     confirmRemoveLangShared: "Remove {0}?\n\nThe server stops offering it. Its model stays in the shared Hugging Face folder, which other programs may use; its narrator is deleted ({1}).",
     confirmRemoveVoice: "No other language uses the voice {0} any more. Delete it too ({1})? Only the installer can add it again.",
     askNarrator: "{0} gets a narrator made on this computer: a few minutes on the graphics card. Describe how it should sound:",
-    addingModel: "Adding {0}: downloading its word-timing model…", addingNarrator: "Adding {0}: making its narrator, a few minutes on the graphics card…",
-    added: "{0} is added.", removedLang: "{0} is removed; {1} freed.",
+    addingModel: "Adding {0}: downloading what it needs, a little over 1 GB…", addingNarrator: "Adding {0}: making its narrator, a few minutes on the graphics card…",
+    added: "{0} is added. If the phone app does not show it yet, close the app and open it again.", removedLang: "{0} is removed; {1} freed.",
   },
   it: {
     name: "Italiano", titleRest: " server",
@@ -294,15 +319,20 @@ const TEXTS = {
     cause_driver: "La scheda grafica o il suo driver non hanno risposto. Aggiorna il driver NVIDIA, riavvia il computer e riprendi.",
     cause_network: "Non è stato possibile scaricare un modello. Controlla la connessione a internet di questo computer e riprendi.",
     languagesHead: "Lingue",
-    langNote: "Le lingue che questo server sincronizza e legge ad alta voce. Rimuoverne una cancella i suoi file; aggiungerne una scarica quello che le serve.",
-    langRemove: "Rimuovi", langAdd: "Aggiungi", langMore: "Aggiungi una lingua", langNeedsInstaller: "serve il programma di installazione: aprilo di nuovo e spunta questa lingua",
+    langNote: "Queste lingue compaiono nell'app sul telefono: per le storie nuove e, nelle impostazioni, in «Voci per le nuove storie». Ne manca una? Aggiungila qui.",
+    langRemove: "Rimuovi", langAdd: "Aggiungi", langMore: "Aggiungi una lingua",
+    langHereHead: "Si aggiungono da qui",
+    langHereNote: "Premi Aggiungi e aspetta: questo computer scarica poco più di 1 GB. Per alcune lingue crea poi anche un narratore, e ci vuole qualche minuto in più.",
+    langInstallerHead: "Si aggiungono con il programma di installazione",
+    langInstallerNote: "Per queste serve una voce nuova, che solo il programma di installazione può scaricare (circa 10 GB). Ferma questo server, apri di nuovo il programma con cui l'hai installato, vai alla pagina delle lingue, spunta quella nuova e lascia spuntate le altre.",
+    langInstallerHow: "Dove trovare il programma di installazione",
     langNew: "nuova", langMadeHere: "narratore creato su questo computer", langNoVoice: "ancora nessuna voce", langOnly: "l'unica lingua del server",
     confirmRemoveLang: "Rimuovere {0}?\n\nIl modello che temporizza le parole e il narratore vengono cancellati ({1}). Le storie già sul telefono restano lì. Si può aggiungere di nuovo in seguito.",
     confirmRemoveLangShared: "Rimuovere {0}?\n\nIl server smette di offrirla. Il suo modello resta nella cartella condivisa di Hugging Face, che altri programmi possono usare; il narratore viene cancellato ({1}).",
     confirmRemoveVoice: "Nessun'altra lingua usa più la voce {0}. Cancellarla anche ({1})? Solo il programma di installazione può aggiungerla di nuovo.",
     askNarrator: "{0} riceve un narratore creato su questo computer: qualche minuto sulla scheda grafica. Descrivi come deve suonare:",
-    addingModel: "Aggiunta di {0}: scarico il modello che temporizza le parole…", addingNarrator: "Aggiunta di {0}: creo il narratore, qualche minuto sulla scheda grafica…",
-    added: "{0} è stata aggiunta.", removedLang: "{0} è stata rimossa; liberati {1}.",
+    addingModel: "Aggiunta di {0}: scarico quello che serve, poco più di 1 GB…", addingNarrator: "Aggiunta di {0}: creo il narratore, qualche minuto sulla scheda grafica…",
+    added: "{0} è stata aggiunta. Se l'app sul telefono non la mostra ancora, chiudila e riaprila.", removedLang: "{0} è stata rimossa; liberati {1}.",
   },
   tr: {
     name: "Türkçe", titleRest: " sunucusu",
@@ -364,15 +394,20 @@ const TEXTS = {
     cause_driver: "Ekran kartı ya da sürücüsü yanıt vermedi. NVIDIA sürücüsünü güncelle, bilgisayarı yeniden başlat ve sürdür.",
     cause_network: "Bir model indirilemedi. Bu bilgisayarın internet bağlantısını denetle ve sürdür.",
     languagesHead: "Diller",
-    langNote: "Bu sunucunun eşitlediği ve sesli okuduğu diller. Bir dili kaldırmak dosyalarını siler; eklemek gerekenleri indirir.",
-    langRemove: "Kaldır", langAdd: "Ekle", langMore: "Dil ekle", langNeedsInstaller: "kurulum programı gerekir: onu yeniden aç ve bu dili işaretle",
+    langNote: "Bu diller telefondaki uygulamada görünür: yeni hikâyelerde ve ayarlardaki “Yeni hikâyelerin sesleri” bölümünde. Eksik bir dil mi var? Buradan ekle.",
+    langRemove: "Kaldır", langAdd: "Ekle", langMore: "Dil ekle",
+    langHereHead: "Buradan eklenenler",
+    langHereNote: "Ekle'ye bas ve bekle: bu bilgisayar 1 GB'tan biraz fazla veri indirir. Bazı diller için ardından bir anlatıcı da yapılır; bu birkaç dakika daha sürer.",
+    langInstallerHead: "Kurulum programıyla eklenenler",
+    langInstallerNote: "Bunlar için yeni bir ses gerekir; onu yalnızca kurulum programı indirebilir (yaklaşık 10 GB). Bu sunucuyu durdur, onu kurduğun programı yeniden aç, diller sayfasına git, yeni dili işaretle ve diğerlerinin işaretini kaldırma.",
+    langInstallerHow: "Kurulum programı nerede bulunur",
     langNew: "yeni", langMadeHere: "anlatıcı bu bilgisayarda yapıldı", langNoVoice: "henüz ses yok", langOnly: "sunucunun tek dili",
     confirmRemoveLang: "{0} kaldırılsın mı?\n\nSözcüklerin zamanını ölçen modeli ve anlatıcısı silinir ({1}). Telefondaki hikâyeler orada kalır. Daha sonra yeniden eklenebilir.",
     confirmRemoveLangShared: "{0} kaldırılsın mı?\n\nSunucu bu dili artık sunmaz. Modeli, başka programların da kullanabileceği paylaşılan Hugging Face klasöründe kalır; anlatıcısı silinir ({1}).",
     confirmRemoveVoice: "{0} sesini artık başka hiçbir dil kullanmıyor. O da silinsin mi ({1})? Onu yalnızca kurulum programı yeniden ekleyebilir.",
     askNarrator: "{0} için bu bilgisayarda bir anlatıcı yapılacak: ekran kartında birkaç dakika sürer. Sesin nasıl olması gerektiğini anlat:",
-    addingModel: "{0} ekleniyor: sözcüklerin zamanını ölçen modeli indiriliyor…", addingNarrator: "{0} ekleniyor: anlatıcısı yapılıyor, ekran kartında birkaç dakika…",
-    added: "{0} eklendi.", removedLang: "{0} kaldırıldı; {1} yer açıldı.",
+    addingModel: "{0} ekleniyor: gerekenler indiriliyor, 1 GB'tan biraz fazla…", addingNarrator: "{0} ekleniyor: anlatıcısı yapılıyor, ekran kartında birkaç dakika…",
+    added: "{0} eklendi. Telefondaki uygulama onu henüz göstermiyorsa uygulamayı kapatıp yeniden aç.", removedLang: "{0} kaldırıldı; {1} yer açıldı.",
   },
 };
 
@@ -918,11 +953,12 @@ function displayName(r) {
 let languagesTimer = null, languagesShown = false;
 let lastLanguages = null;  // what the server said last: the narrator's default description comes from it
 let langMessage = "";      // the result of the last removal, shown until something else is said
+let toLanguages = location.hash === "#languages";  // opened from the server's window or icon to add a language
 
 function langRow(r, installedCount) {
   const row = el("div", null, "done-row"), text = el("div");
   text.append(el("div", displayName(r), "state"),
-              el("div", [r.voice || t("langNoVoice"), r.narrator === "made" ? t("langMadeHere") : null,
+              el("div", [r.installed ? r.voice || t("langNoVoice") : null, r.narrator === "made" ? t("langMadeHere") : null,
                          r.tested ? null : t("langNew"), r.bytes ? size(r.bytes) : null].filter(Boolean).join(" · "), "muted small"));
   row.append(text);
   if (r.installed) {
@@ -934,8 +970,6 @@ function langRow(r, installedCount) {
     const b = actionButton(t("langAdd"), "", () => addLanguage(r));
     b.setAttribute("aria-label", t("langAdd") + " " + displayName(r));
     row.append(b);
-  } else {
-    text.append(el("div", t("langNeedsInstaller"), "muted small"));
   }
   return row;
 }
@@ -948,7 +982,15 @@ async function loadLanguages() {
   const rows = data.languages.slice().sort((a, b) => displayName(a).localeCompare(displayName(b), LANG));
   const installed = rows.filter(r => r.installed);
   $("langInstalled").replaceChildren(...installed.map(r => langRow(r, installed.length)));
-  $("langOthers").replaceChildren(...rows.filter(r => !r.installed).map(r => langRow(r, installed.length)));
+  // the others in two groups: those the page adds by itself, and those whose voice only the installer brings
+  const others = rows.filter(r => !r.installed), here = others.filter(r => r.add === "here"), rest = others.filter(r => r.add !== "here");
+  $("langHereList").replaceChildren(...here.map(r => langRow(r, installed.length)));
+  $("langInstallerList").replaceChildren(...rest.map(r => langRow(r, installed.length)));
+  $("langHere").hidden = !here.length;
+  $("langInstaller").hidden = !rest.length;
+  $("langMore").hidden = !others.length;
+  // a Windows app package has no installer to download: that one would set up a second server
+  $("langInstallerHow").hidden = !!(lastHealth && lastHealth.updatesBySelf);
   const a = data.adding || {}, name = a.code ? displayName({ code: a.code, name: a.code }) : "";
   const status = $("langStatus");
   status.className = a.error ? "error" : "";
@@ -958,6 +1000,12 @@ async function loadLanguages() {
   if (a.step === "model" || a.step === "narrator") languagesTimer = setTimeout(loadLanguages, 3000);
   else if (a.step === "done" && a.code && languagesShown === "adding") { status.className = ""; status.textContent = t("added", name); status.hidden = false; }
   languagesShown = a.step === "model" || a.step === "narrator" ? "adding" : true;
+  if (toLanguages) {  // once, now that there is something to show: the browser itself finds this part hidden
+    toLanguages = false;
+    $("langMore").open = true;
+    $("languages").focus({ preventScroll: true });
+    $("languages").scrollIntoView();
+  }
 }
 
 async function removeLanguage(r) {
@@ -981,6 +1029,7 @@ async function addLanguage(r) {
   langMessage = "";
   languagesShown = "adding";
   await loadLanguages();
+  $("langStatus").scrollIntoView({ block: "center" });  // how it goes is said above the list, maybe out of view
 }
 
 if (token) refresh(); else showSignIn("");

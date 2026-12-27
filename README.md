@@ -334,11 +334,18 @@ voice, in a few minutes. It is kept in `server-data\narrators\`; the installer k
 
 ### Adding and removing languages
 
-Use the **Languages** card on the server's page, or open the installer again.
+The languages installed here are the ones the phone app offers, also under **Voices for new stories**. To
+add one, press **Add a language** in the server's window (or **Add or remove languages** in the menu of the
+icon next to the clock): the server's page opens at **Languages**. There are two groups:
 
-- **Add** works when the language's voice model is already installed; otherwise use the installer.
-- **Remove** deletes the language's word-timing model and its narrator, and asks about a voice model
-  nothing else needs. Models in a Hugging Face folder that other programs share (`HF_HOME`) are kept.
+- **Add right here:** the language's voice is already on this computer. Press **Add** and wait.
+- **Add with the installer:** the language needs another voice, about 10 GB. Stop the server, open
+  [Luccica-Server-Setup.exe](https://github.com/alessandrobelli/luccica-server/releases/download/installer/Luccica-Server-Setup.exe)
+  again, keep the same folder, tick the new language and leave the others ticked. The Linux install
+  script installs both voices from the start, so there every language is in the first group.
+
+**Remove**, next to an installed language, deletes its word-timing model and its narrator, and asks about a
+voice model nothing else needs. Models in a Hugging Face folder that other programs share (`HF_HOME`) are kept.
 
 **A language not in the list**, or another model for one that is: add a line to `settings.txt`, with the
 language code at the end of the name.
