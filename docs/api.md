@@ -70,7 +70,7 @@ under the code.
 `GET /v1/hello` (no token) → `{"app": "raccontami", "name", "version"}`. The app's "Search local network" uses it.
 `app` keeps the old name for good: every app version searches for it.
 
-`GET /v1/health` → `{"ok", "version", "name", "capabilities": ["libraryCode", "syncSilent", "notes", "groups", "libraryPictures", "voiceChoice"], "gpu", "queue", "languages": ["en","it"], "narration": {"it": "<voice label>", ...}, "voices": {"it": [<voice>, ...], ...}, "library": {"version": 1, "stories", "bytes", "freeBytes", "maxFileBytes"}, "freeBytes", "gpuShare", "latestUrl", "updatesBySelf", "reportUrl"}`.
+`GET /v1/health` → `{"ok", "version", "name", "capabilities": ["libraryCode", "syncSilent", "notes", "groups", "libraryPictures", "voiceChoice"], "gpu", "queue", "languages": ["en","it"], "narration": {"it": "<voice label>", ...}, "voices": {"it": [<voice>, ...], ...}, "library": {"version": 1, "stories", "bytes", "freeBytes", "maxFileBytes"}, "freeBytes", "gpuShare", "powerOff" (Windows only: {"pending"}), "latestUrl", "updatesBySelf", "reportUrl"}`.
 The app's "Test and save" shows `name`, `gpu` and `queue`.
 
 - `capabilities`: what the server can do that no other field shows. Ignore names you do not know. Absent: an older
@@ -463,7 +463,7 @@ The app does not need these.
 deletes them (`DELETE /v1/notes/<key>`).
 
 `GET /v1/jobs` → every job, with the raw `error`, plus `about` (what it is, in words), `holding` (a hold was asked
-for and the voice is stopping), `can`: `{"hold": bool, "continue": bool, "delete": bool}`, and `details`: `title`,
+for and the voice is stopping), `powerOff` and `powerOffOnFail` (see `power-off` below), `can`: `{"hold": bool, "continue": bool, "delete": bool}`, and `details`: `title`,
 `device`, `lang` (its code), `language` (its name in English), `words`, `sent` and `lastWorked` (seconds since 1970)
 and, for narrations, `beginning`,
 `audioSecondsAbout`, `narrators`, `voices`, `piecesDone`, `piecesTotal` and `audioReadySeconds`.
@@ -479,6 +479,15 @@ is counted once. `at` is when it was last changed, in seconds since 1970.
 
 `POST /v1/jobs/{id}/continue` → puts a held job, or a narration that failed with finished pieces, back in line.
 `409` when there is nothing to continue.
+
+`POST /v1/jobs/{id}/power-off` with `{"on": true, "onFail": false}` → `{"on", "onFail"}`: turn the computer off when this
+job has finished, and with `onFail` also when it has failed (Windows only). It waits until nothing is running or queued,
+then waits 60 seconds itself and runs `shutdown /s /t 0` (not forced: `/t` above 0 would imply `/f`). Holding or deleting the job cancels the choice. The choice is kept in the job's
+`status.json`. `400`: not booleans. `404`: unknown job. `409`: the job has ended or is on hold, or this is not Windows.
+`onFail` is ignored without `on`.
+
+During those 60 seconds, `GET /v1/health` says `"powerOff": {"pending": true}` (the field is absent unless the server
+runs on Windows). `POST /v1/power-off/cancel` → `{"pending": false}` stops the countdown; `409` when there is none.
 
 `POST /v1/hold` and `POST /v1/continue` → `{"message"}`: the same for every job at once. `message` says when a sync
 could not be held, else it is null. Failed narrations are only continued one by one.

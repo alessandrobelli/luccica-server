@@ -71,12 +71,9 @@ def show(rows: list[tuple[str, str, str]], server: str = "", icon=None, pair: st
 def _window(rows, server, icon=None, pair=None):
     import tkinter as tk
 
-    try:  # sharp text on a screen set above 100 %; refused when already decided, which is fine
-        import ctypes
+    from . import tk95
 
-        ctypes.windll.shcore.SetProcessDpiAwareness(1)
-    except Exception:  # noqa: BLE001
-        pass
+    tk95.sharp()
     c = DARK if _dark() else LIGHT
     root = tk.Tk()
     root.title("Lùccica server")

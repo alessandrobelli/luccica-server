@@ -46,6 +46,7 @@
   /* what went wrong stays in view while the page is scrolled: the button pressed may be far down */
   .notice { position: sticky; top: 8px; z-index: 1; margin-top: 16px; padding: 10px 14px; border-radius: 10px;
             background: var(--surface); border: 1px solid var(--danger); color: var(--danger); font-weight: 600; }
+  #powerNotice { position: static; margin: 0 0 12px; }
   .stale { opacity: .55; }
   .facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 16px; }
   .facts dt { color: var(--muted); }
@@ -67,6 +68,7 @@
   .hint { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--page); }
   .check { display: flex; gap: 8px; align-items: center; font-weight: 400; margin: 10px 0 0; }
   .check input { width: auto; }
+  .check.sub { margin-left: 26px; }
   .done-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 0;
               border-top: 1px solid var(--line); }
   .done-row div { min-width: 0; overflow-wrap: anywhere; }
@@ -103,6 +105,10 @@
   <section id="content" hidden>
     <h2 id="workHead" tabindex="-1" data-t="work">Work</h2>
     <div id="work">
+      <div class="notice" id="powerNotice" role="alert" hidden>
+        <p data-t="powerPending">This computer is about to turn off.</p>
+        <div class="row" style="margin-top:8px"><button id="powerCancel" type="button" data-t="powerCancel">Cancel the shutdown</button></div>
+      </div>
       <div class="card" id="shareCard">
         <div class="row">
           <span class="state" style="margin-right:6px" data-t="shareTitle">Graphics card</span>
@@ -229,6 +235,8 @@ const TEXTS = {
     deleteAll: "Delete all {0}",
     shareTitle: "Graphics card", shareFull: "Full speed", shareHalf: "Half", shareQuarter: "A quarter", shareNow: "now {0} %",
     shareNote: "Less leaves the computer usable while it works: the work pauses between its steps and takes longer. It applies at once, also to what is running, until the server stops.",
+    powerOff: "Turn off the PC when this book finishes", powerOffFail: "Turn off in case of failure too",
+    powerPending: "This computer is about to turn off.", powerCancel: "Cancel the shutdown",
     confirmAll: "Delete all {0} books from this computer? This frees {1}.\n\nA book stays on a phone that has already downloaded it. A phone that has not has to send it again from the app, and the work is done again.",
     confirmAllInLibrary: "Some are also kept here for your other phones: those phones can no longer fetch them from this computer.",
     fName: "Name", fGpu: "Graphics card", gpuNone: "none found", fFree: "Free disk space",
@@ -304,6 +312,8 @@ const TEXTS = {
     deleteAll: "Elimina tutti i {0}",
     shareTitle: "Scheda grafica", shareFull: "Piena velocità", shareHalf: "Metà", shareQuarter: "Un quarto", shareNow: "ora {0} %",
     shareNote: "Meno lascia il computer usabile mentre lavora: il lavoro fa una pausa tra un passo e l'altro e dura di più. Vale subito, anche per quello che è in corso, finché il server non si ferma.",
+    powerOff: "Spegni il PC quando questo libro è finito", powerOffFail: "Spegni anche se non riesce",
+    powerPending: "Questo computer sta per spegnersi.", powerCancel: "Annulla lo spegnimento",
     confirmAll: "Eliminare da questo computer tutti i {0} libri? Si liberano {1}.\n\nUn libro resta sul telefono se il telefono l'ha già scaricato. Se non l'ha fatto, va mandato di nuovo dall'app e il lavoro viene rifatto.",
     confirmAllInLibrary: "Alcuni sono conservati qui anche per i tuoi altri telefoni: quei telefoni non potranno più scaricarli da questo computer.",
     fName: "Nome", fGpu: "Scheda grafica", gpuNone: "nessuna trovata", fFree: "Spazio libero su disco",
@@ -379,6 +389,8 @@ const TEXTS = {
     deleteAll: "{0} kitabın hepsini sil",
     shareTitle: "Ekran kartı", shareFull: "Tam hız", shareHalf: "Yarısı", shareQuarter: "Dörtte biri", shareNow: "şu an %{0}",
     shareNote: "Daha azı, çalışırken bilgisayarı kullanılabilir bırakır: iş, adımları arasında durur ve daha uzun sürer. Hemen, sürmekte olan iş için de geçerlidir; sunucu durana kadar.",
+    powerOff: "Bu kitap bitince bilgisayarı kapat", powerOffFail: "Başarısız olursa da kapat",
+    powerPending: "Bu bilgisayar kapanmak üzere.", powerCancel: "Kapatmayı iptal et",
     confirmAll: "Bu bilgisayardaki {0} kitabın hepsi silinsin mi? {1} yer açılır.\n\nTelefon bir kitabı indirdiyse kitap telefonda kalır. İndirmediyse uygulamadan yeniden gönderilmesi gerekir ve iş yeniden yapılır.",
     confirmAllInLibrary: "Bazıları diğer telefonların için burada da saklanıyor: o telefonlar artık bunları bu bilgisayardan indiremez.",
     fName: "Ad", fGpu: "Ekran kartı", gpuNone: "bulunamadı", fFree: "Boş disk alanı",
@@ -543,7 +555,8 @@ function actionButton(label, cls, run) {
 const cards = new Map(); // job id -> { card, shape, numbers, fill }
 
 function shapeOf(j) {
-  return JSON.stringify([j.state, j.stage, j.holding, j.can, j.about, j.error, j.errorHint]);
+  return JSON.stringify([j.state, j.stage, j.holding, j.can, j.about, j.error, j.errorHint,
+                         j.powerOff, j.powerOffOnFail, !!(lastHealth && lastHealth.powerOff)]);
 }
 
 function setProgress(c, j) {
@@ -618,6 +631,32 @@ function whyFailed(j) {
   return j.error ? t("reported", j.error.length > 220 ? j.error.slice(0, 220) + " …" : j.error) : "";
 }
 
+// "Turn off the PC when this book finishes", and under it, only when that is on, "in case of failure too"
+function powerChoice(j, at) {
+  const choice = (key, checked, cls, body) => {
+    const label = el("label", null, cls), box = el("input");
+    box.type = "checkbox";
+    box.checked = checked;
+    box.dataset.power = key;
+    label.append(box, el("span", t(key)));
+    box.addEventListener("change", async () => {
+      box.disabled = true;
+      setRefused("");
+      try { await api("POST", at + "/power-off", body(box.checked)); }
+      catch (e) { setRefused(e.message); box.checked = checked; }
+      box.disabled = false;
+      await refresh();  // the card is built again: give the keyboard back to the box that was used
+      const again = cards.get(j.id);
+      const same = again && again.card.querySelector('[data-power="' + key + '"]');
+      if (same) same.focus();
+    });
+    return label;
+  };
+  const list = [choice("powerOff", !!j.powerOff, "check", on => ({ on, onFail: false }))];
+  if (j.powerOff) list.push(choice("powerOffFail", !!j.powerOffOnFail, "check sub", onFail => ({ on: true, onFail })));
+  return list;
+}
+
 function jobCard(j) {
   const card = el("div", null, "card");
   const head = el("div", null, "row");
@@ -648,6 +687,9 @@ function jobCard(j) {
   if (buttons.childElementCount) card.append(buttons);
   else if (j.state === "running") card.append(el("p", t("syncBusy"), "muted small why"));
   if (j.state === "held") card.append(el("p", t("heldNote"), "muted small why"));
+  if (lastHealth && lastHealth.powerOff && (j.powerOff || (["queued", "running"].includes(j.state) && !j.holding))) {
+    card.append(...powerChoice(j, at));
+  }
   const more = el("details", null, "more");
   more.append(el("summary", t("details")));
   more.open = factsOpen.has(j.id) ? factsOpen.get(j.id) : wide();
@@ -817,13 +859,14 @@ async function refresh() {
     lostAt = null;
     showNotice();
     $("subtitle").textContent = health.name ? t("subtitle", health.name) : t("subtitleDefault");
-    const shown = jobs.filter(j => j.state !== "done");
+    const shown = jobs.filter(j => j.state !== "done" || j.powerOff);  // a finished book that waits can still be unticked
     showJobs(shown);
     const done = jobs.filter(j => j.state === "done");
     const key = JSON.stringify([done.map(j => j.id).sort(), health.library ? [health.library.stories, health.library.bytes] : null]);
     if (key !== booksKey) { booksKey = key; loadBooks(); }
     if (!notesShown) loadNotes();  // once when the page opens; then after each deletion
     showShare(health.gpuShare ?? 100);
+    $("powerNotice").hidden = !(health.powerOff && health.powerOff.pending);
     $("none").hidden = shown.length > 0;
     // for everything at once, as in the icon's menu: worth showing when there is more than one job to press
     const canHold = shown.filter(j => j.can.hold).length, onHold = shown.filter(j => j.state === "held").length;
@@ -916,6 +959,14 @@ for (const b of document.querySelectorAll("[data-share]")) {
     refresh();
   });
 }
+$("powerCancel").addEventListener("click", async () => {
+  setRefused("");
+  try {
+    await api("POST", "/v1/power-off/cancel");
+    $("powerNotice").hidden = true;
+  } catch (e) { setRefused(e.message); }
+  refresh();
+});
 $("deleteBooks").addEventListener("click", async () => {
   const list = booksList;
   const bytes = list.reduce((sum, b) => sum + b.bytes, 0);

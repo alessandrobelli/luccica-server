@@ -193,6 +193,13 @@ A narration goes on from the last finished paragraph. Who continues it depends o
 Windows does not go to sleep by itself while a job runs (`RACCONTAMI_KEEP_AWAKE=0` switches this off).
 Closing a laptop's lid still does; the narration continues when it wakes.
 
+To have the PC turn off when a book is ready (Windows), tick **Turn off the PC when this book finishes** on the
+book's card on the page. It turns off only if the book succeeds, unless you also tick **Turn off in case of
+failure too**, and only once nothing else is running or waiting. Putting the book on hold or deleting it cancels
+the choice. The page then counts 60 seconds, with a button to cancel, before the PC turns off. Programs are not
+closed by force: one with unsaved work keeps the PC on and Windows asks what to do. After a restart of the
+server, a book put on hold at the start loses the choice.
+
 ### Using the computer while it works
 
 **Graphics card** on the page sets how much of the card the work may take: **Full speed**, **Half** or
@@ -365,6 +372,8 @@ Older app versions send only English and Italian stories to the server, and sync
 otherwise those words take their times from the words around them.
 
 ## Settings
+
+(Turning the PC off after a book is not a setting: tick it on the book's card, see [Sleep](#sleep).)
 
 Settings go in `settings.txt` in the home folder, one `NAME=value` per line, and are read when the server
 starts. An environment variable (a service file, `docker run -e`) wins over the file. Don't edit the start

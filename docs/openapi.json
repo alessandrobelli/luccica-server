@@ -1567,6 +1567,151 @@
         }
       }
     },
+    "/v1/jobs/{job_id}/power-off": {
+      "post": {
+        "tags": [
+          "Server page"
+        ],
+        "summary": "Turn the computer off when a job has ended",
+        "description": "{\"on\": bool, \"onFail\": bool}: turn the computer off when this job has finished, and with \"onFail\" also\nwhen it has failed, once nothing else is running or waiting (power_off.py). Windows only.",
+        "operationId": "set_power_off",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PowerOff"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PowerOff"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "on and onFail are true or false",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "There is nothing to wait for, or this is not Windows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request is too large (`too large`): 4 GB for an audiobook, 16 MB for a book's notes, 64 MB for the rest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/power-off/cancel": {
+      "post": {
+        "tags": [
+          "Server page"
+        ],
+        "summary": "Cancel the shutdown",
+        "description": "Stops the server's countdown to turning the computer off.",
+        "operationId": "cancel_power_off",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PowerOffState"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "There is none to cancel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing or wrong (`bad token`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/hold": {
       "post": {
         "tags": [
@@ -3658,6 +3803,19 @@
         "title": "LibrarySize",
         "type": "object"
       },
+      "PowerOffState": {
+        "properties": {
+          "pending": {
+            "description": "The server is counting down to turning the computer off, which can still be cancelled.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pending"
+        ],
+        "title": "PowerOffState",
+        "type": "object"
+      },
       "Health": {
         "properties": {
           "ok": {
@@ -3761,6 +3919,18 @@
             ],
             "default": null,
             "description": "For the server's page."
+          },
+          "powerOff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PowerOffState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "For the server's page. Absent unless it runs on Windows."
           },
           "latestUrl": {
             "anyOf": [
@@ -5180,6 +5350,24 @@
           "share"
         ],
         "title": "GpuShare",
+        "type": "object"
+      },
+      "PowerOff": {
+        "properties": {
+          "on": {
+            "description": "Turn the computer off when this job has finished.",
+            "type": "boolean"
+          },
+          "onFail": {
+            "default": false,
+            "description": "Also when it has failed. Only with `on`.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "title": "PowerOff",
         "type": "object"
       },
       "RemoveLanguage": {

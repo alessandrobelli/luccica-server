@@ -18,8 +18,24 @@ C = {"face": colour(FACE), "light": colour(LIGHT), "dark": colour(DARK), "muted"
      "navy": colour(NAVY), "red": colour(RED), "pressed": colour(PRESSED), "teal": colour(TEAL)}
 
 
+APP_ID = "BrageStudio.LuccicaServer"  # who the windows belong to, for the taskbar: keep it stable
+
+
+def own_taskbar_button() -> None:
+    """Makes the windows a program of their own for Windows. Without it the taskbar files them under
+    python.exe and shows Python's logo instead of the window's icon. Before the first window."""
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+    except Exception:  # noqa: BLE001  not Windows, or an older one
+        pass
+
+
 def sharp() -> None:
-    """Sharp text on a screen set above 100 %. Before the first window; refused when already decided, which is fine."""
+    """Sharp text on a screen set above 100 %, and the taskbar button (own_taskbar_button). Before the first
+    window; refused when already decided, which is fine."""
+    own_taskbar_button()
     try:
         import ctypes
 
@@ -127,8 +143,10 @@ def icon(root, kind_rgb: tuple = (29, 79, 191)):
         for x, c in enumerate(row):
             if c:
                 img.put(c, (x, y))
-    root.iconphoto(True, img)
-    root._raccontami_icon = img  # kept on the window: tkinter does not keep it itself
+    # the taskbar asks for more than the title bar: 48, 32 and 16, the closest is taken
+    sizes = (img.zoom(3).subsample(2), img, img.subsample(2))
+    root.iconphoto(True, *sizes)
+    root._raccontami_icon = sizes  # kept on the window: tkinter does not keep them itself
     return img
 
 

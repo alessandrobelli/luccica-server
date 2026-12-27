@@ -16,6 +16,8 @@
   DELETE /v1/jobs/{id}       -> stops a narration and deletes its pieces (the story was deleted on the phone),
                                 or deletes a sync the server is not working on (409 while it runs)
   POST /v1/gpu-share         JSON {"share": 10-100} -> {"share"}: how much of the graphics card the work takes
+  POST /v1/jobs/{id}/power-off  JSON {"on", "onFail"}: turn the computer off when this job has ended (Windows,
+                             power_off.py); POST /v1/power-off/cancel aborts the shutdown
 
   GET  /v1/voices            -> the voices of each language (voices.py); /v1/voices/{id}/sample to hear one,
                                 POST /v1/voices/design to make one, PUT /v1/voices/default to choose one,
@@ -74,7 +76,7 @@ from starlette.concurrency import run_in_threadpool  # noqa: E402
 from starlette.requests import ClientDisconnect  # noqa: E402
 from starlette.responses import JSONResponse, Response  # noqa: E402
 
-from . import aligners, apidoc, awake, banner, books, cleanup, connect_window, desktopwindow, envs, gpu_share, langmanage, languages, narrate, pairing, paths, pipeline, retext, serverwindow, settings, single, tray, unfinished, voices as voiceshelf  # noqa: E402
+from . import aligners, apidoc, awake, banner, books, cleanup, connect_window, desktopwindow, envs, gpu_share, langmanage, languages, narrate, pairing, paths, pipeline, power_off, retext, serverwindow, settings, single, tray, unfinished, voices as voiceshelf  # noqa: E402
 from .disk import full_as  # noqa: E402
 from .gate import Gate  # noqa: E402
 from .groups import Groups, TooMany, valid as valid_groups  # noqa: E402
@@ -160,6 +162,9 @@ def auth(authorization: str = Header(default="")):
         raise HTTPException(status_code=401, detail="bad token")
 
 
+_saving = threading.Lock()
+
+
 class JobState:
     """Progress of one job, persisted to status.json so a restart keeps finished work."""
 
@@ -182,6 +187,7 @@ class JobState:
         self.started = None
         self.base = 0.0  # progress when this run started: more than 0 for a narration resumed after a restart
         self.saved_at = 0.0
+        self.power_off = self.power_off_on_fail = False  # turn the computer off when it ends (power_off.py)
         self.history: list[tuple[float, float]] = []  # (time, progress) for the ETA
 
     def begin(self):
@@ -231,9 +237,10 @@ class JobState:
         return round((1 - self.progress) / rate) if rate > 0 else None
 
     def save(self):
-        write_json(self.dir / "status.json",
-                   {"state": self.state, "stage": self.stage, "progress": self.progress, "error": self.error,
-                    "kind": self.kind})
+        with _saving:  # the page's choices are saved while a worker may be saving too
+            write_json(self.dir / "status.json",
+                       {"state": self.state, "stage": self.stage, "progress": self.progress, "error": self.error,
+                        "kind": self.kind, **power_off.to_status(self)})
 
     def view(self):
         """The job as the phone sees it. A failure is said in words (unfinished.for_phone); the raw error
@@ -261,6 +268,13 @@ narrations: "queue.Queue[str]" = queue.Queue()
 stopping = threading.Event()  # the server is ending on purpose (its icon, Ctrl+C): see _narration_worker
 HIDDEN = os.environ.get("RACCONTAMI_WINDOWLESS") == "1"  # started without a window (background.py)
 _lock = None  # kept open while the server runs: one server per data folder (single.py)
+power = power_off.Switch(log=log)
+
+
+def _check_power_off() -> None:
+    """Called wherever a job ends or leaves the line. Not while the server is being stopped."""
+    if power_off.available() and not stopping.is_set():
+        power.check(list(jobs.values()))
 
 
 def _recovered_status(d: Path):
@@ -321,6 +335,7 @@ def _load_existing():
                 log(f"  job {d.name[:8]}: finished; its {freed / 1e6:,.0f} MB of audio pieces deleted, the finished file is kept")
         j.state, j.stage = s["state"], s.get("stage", s["state"])
         j.progress, j.error = float(s.get("progress") or 0.0), s.get("error")
+        power_off.from_status(j, s)
         if choice == unfinished.CONTINUE:  # run again (narrations keep their pieces)
             j.state, j.stage, j.error = "queued", "queued", None
             if j.kind == "sync":
@@ -331,6 +346,7 @@ def _load_existing():
             j.state, j.stage, j.error = unfinished.HELD, unfinished.HELD, None
             j.save()
         jobs[j.id] = j
+    power.at_start(list(jobs.values()))
 
 
 def _worker():
@@ -367,6 +383,7 @@ def _worker():
                 j.state, j.error = "failed", f"{type(e).__name__}: {e}"
                 log(f"{j.label()}: FAILED: {j.error}")
             j.save()
+        _check_power_off()
 
 
 def _narration_worker():
@@ -407,6 +424,7 @@ def _narration_worker():
                 if j.cancelled:
                     shutil.rmtree(j.dir, ignore_errors=True)
                     log(f"{j.label()}: stopped and deleted (the story was deleted on the phone)")
+                    _check_power_off()
                     continue
                 if stopping.is_set():
                     # the server is being stopped on purpose: the status on disk still says "running",
@@ -422,6 +440,7 @@ def _narration_worker():
                     freed = not busy and models.unload_now()
                     log(f"{j.label()}: put on hold, its finished pieces are kept"
                         + ("; models unloaded from the GPU" if freed else ""))
+                    _check_power_off()
                     continue
                 traceback.print_exc()
                 j.state, j.error = "failed", f"{type(e).__name__}: {e}"
@@ -433,6 +452,7 @@ def _narration_worker():
                 freed = unfinished.drop_pieces(j.dir)
                 if freed:
                     log(f"{j.label()}: its {freed / 1e6:,.0f} MB of audio pieces deleted; the finished file is kept")
+        _check_power_off()
 
 
 def _gpu_name() -> str | None:
@@ -608,6 +628,8 @@ def health():
             "gpu": _gpu_name(),
             "freeBytes": _free_bytes(),
             "gpuShare": gpu_share.read(GPU_SHARE_FILE),
+            # for the page; absent where the server cannot turn its computer off
+            **({"powerOff": {"pending": power.pending()}} if power_off.available() else {}),
             # for the page's "Check for a newer version", asked only when pressed; a Windows app package is
             # updated by Windows, so it has no check and the page says updates arrive by themselves
             "latestUrl": None if narrate.PACKAGED else LATEST,
@@ -1346,6 +1368,7 @@ def delete_job(job_id: str):
             (j.dir / DELETED).touch()
         except OSError:
             pass
+    _check_power_off()  # it may have been the last one waited for
     return {"deleted": job_id}
 
 
@@ -1361,8 +1384,11 @@ def put_on_hold(j: JobState) -> str | None:
         j.state, j.stage = unfinished.HELD, unfinished.HELD
         j.save()
         log(f"{j.label()}: put on hold while it waited")
+        _check_power_off()  # cancels its own choice, or it was the last one waited for
     elif j.state == "running" and j.kind == "narrate":
         j.hold = True
+        if j.power_off:  # cancelled at once, not when the voice has stopped
+            power.choose(j, False, False)
     elif j.state == "running":
         return SYNC_CANNOT_HOLD
     elif j.state != unfinished.HELD:
@@ -1498,6 +1524,38 @@ def set_gpu_share(body: dict = Body(...)):
         gpu_share.write(GPU_SHARE_FILE, share)
         log(f"graphics card share: {share} %" + (" (full speed)" if share == 100 else ", with pauses between steps"))
     return {"share": share}
+
+
+@app.post("/v1/jobs/{job_id}/power-off", dependencies=[Depends(auth)], tags=["Server page"],
+          summary="Turn the computer off when a job has ended", openapi_extra=apidoc.body(apidoc.PowerOff),
+          responses=apidoc.answers(apidoc.PowerOff, {400: "on and onFail are true or false", 404: "Unknown job",
+                                                     409: "There is nothing to wait for, or this is not Windows"}))
+def set_power_off(job_id: str, body: dict = Body(...)):
+    """{"on": bool, "onFail": bool}: turn the computer off when this job has finished, and with "onFail" also
+    when it has failed, once nothing else is running or waiting (power_off.py). Windows only."""
+    on, on_fail = body.get("on"), body.get("onFail", False)
+    if not isinstance(on, bool) or not isinstance(on_fail, bool):
+        raise HTTPException(status_code=400, detail="on and onFail: true or false")
+    j = jobs.get(job_id)
+    if j is None:
+        raise HTTPException(status_code=404, detail="unknown job")
+    if not power_off.available():
+        raise HTTPException(status_code=409, detail="This server cannot turn its computer off.")
+    refusal = "this job is being put on hold" if on and j.hold else power.choose(j, on, on_fail)
+    if refusal:
+        raise HTTPException(status_code=409, detail=refusal)
+    log(f"{j.label()}: " + ("the computer turns off when it has " + ("ended, also in failure" if on_fail else "finished")
+                            if on else "the computer stays on after it"))
+    return {"on": j.power_off, "onFail": j.power_off_on_fail}
+
+
+@app.post("/v1/power-off/cancel", dependencies=[Depends(auth)], tags=["Server page"], summary="Cancel the shutdown",
+          responses=apidoc.answers(apidoc.PowerOffState, {409: "There is none to cancel"}))
+def cancel_power_off():
+    """Stops the server's countdown to turning the computer off."""
+    if not power_off.available() or not power.cancel():
+        raise HTTPException(status_code=409, detail="There is no shutdown to cancel.")
+    return {"pending": False}
 
 
 @app.post("/v1/hold", dependencies=[Depends(auth)], tags=["Server page"], summary="Put everything on hold", responses=apidoc.answers(apidoc.Message))
@@ -1668,6 +1726,7 @@ def list_jobs():
         status = {"state": j.state, "kind": j.kind}
         # the page shows the raw error under its details, and the cause in the reader's language
         out.append({**j.view(), "error": j.error, "about": j.about, "details": details, "holding": j.hold,
+                    "powerOff": j.power_off, "powerOffOnFail": j.power_off_on_fail,
                     "errorHint": unfinished.explain(j.error) if j.state == "failed" else None,
                     "errorCause": unfinished.cause(j.error) if j.state == "failed" else None,
                     "can": {"hold": j.state == "queued" or (j.state == "running" and j.kind == "narrate" and not j.hold),

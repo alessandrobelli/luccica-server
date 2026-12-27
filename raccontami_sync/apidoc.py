@@ -140,6 +140,15 @@ class LibrarySize(_Doc):
     maxFileBytes: int = Field(description="The largest file it takes.")
 
 
+class PowerOff(_Doc):
+    on: bool = Field(description="Turn the computer off when this job has finished.")
+    onFail: bool = Field(False, description="Also when it has failed. Only with `on`.")
+
+
+class PowerOffState(_Doc):
+    pending: bool = Field(description="The server is counting down to turning the computer off, which can still be cancelled.")
+
+
 class Health(_Doc):
     ok: bool
     version: str
@@ -161,6 +170,7 @@ class Health(_Doc):
     library: Optional[LibrarySize] = Field(None, description="Absent when the server keeps no library.")
     freeBytes: Optional[int] = Field(None, description="For the server's page.")
     gpuShare: Optional[int] = Field(None, description="For the server's page.")
+    powerOff: Optional[PowerOffState] = Field(None, description="For the server's page. Absent unless it runs on Windows.")
     latestUrl: Optional[str] = Field(None, description="For the server's page.")
     updatesBySelf: Optional[bool] = Field(None, description="For the server's page.")
     reportUrl: Optional[str] = Field(None, description="For the server's page.")
@@ -478,7 +488,7 @@ MODELS = [Error, Hello, Voice, LanguageVoices, VoicesResponse, DesignVoice, Voic
           StoredFile, StoryAudio, StoryFiles, Story, StoryWithPosition, Mark, Shelf, KeptStory, GoneStory, FileSource,
           NoteItem, DeletedNoteItem, NotesSummary, NotesList, BookNotes, PutBookNotes, DeletedNotes,
           BookGroupItem, DeletedGroupItem, BookGroups, PutBookGroups,
-          Book, Books, GpuShare, RemoveLanguage, AddLanguage, Message, Deleted]
+          Book, Books, GpuShare, PowerOff, PowerOffState, RemoveLanguage, AddLanguage, Message, Deleted]
 
 
 def body(model: type[BaseModel], media: str = "application/json", required: bool = True) -> dict:
