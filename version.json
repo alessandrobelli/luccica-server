@@ -1,5 +1,5 @@
 {
-  "version": "0.7.0",
-  "date": "2026-12-21",
-  "notes": "The server has a new name: Lùccica server, by Brage Studio. Its windows show a code that the app scans to connect (app 0.5.0 or later); typing the three values still works. The installer file is now Luccica-Server-Setup.exe, and links to the old name keep working. Installing it over an older version keeps the folder, your stories and your settings. Sync files are written with a new tag, and the old ones are still read."
+  "version": "0.8.0",
+  "date": "2026-12-27",
+  "notes": "English is now read by VoxCPM2, the voice model Italian already uses, where it is installed; otherwise Qwen3-TTS still reads it. There are six new voices to choose from, men's and women's. In the app (0.9.4 or later) you can listen to each one before you pick it, and make your own voice by describing it in words or with sliders, while the app shows how far it is and how long is left. The server also keeps the notes you make in books, your shelf's groups, the pictures in your books and their blocks of code, so they reach your other devices (app 0.9.0 or later). Blocks of code are not read aloud. Adding and removing languages is clearer on the server's page, in its window and in the menu of the icon next to the clock."
 }
