@@ -10,15 +10,44 @@ Settings, in <home>/settings.txt (see settings.py) or as environment variables:
 
 from __future__ import annotations
 
+import atexit
 import os
+import sys
 
 OFF = ("0", "off", "no", "false")
+current = None  # the server that main() runs (httpserver.Server); it stays set while the program ends
+_asked = False  # request_exit() was called
 
 
 def options(env=os.environ) -> dict:
     """What uvicorn is started with; TLS files are added by main() when the link is encrypted."""
     return {"host": env.get("RACCONTAMI_HOST", "0.0.0.0"), "port": int(env.get("RACCONTAMI_PORT", "8765")),
-            "access_log": False, "log_level": "warning"}
+            "access_log": False, "log_level": "warning",
+            "timeout_graceful_shutdown": 2}  # seconds an answer under way gets to finish when the server stops
+
+
+def request_exit() -> bool:
+    """Asks the server that main() runs to stop, from any thread. False when there is none: it was started by the
+    uvicorn command itself, which only listens to a signal."""
+    global _asked
+    if current is None:
+        return False
+    _asked = True
+    current.should_exit = True
+    return True
+
+
+def _end_here() -> None:
+    """The very end of a server that was asked to stop: everything has been closed, and only Python taking itself
+    apart is left. A library that hangs in that (the graphics card's) could not be helped any more, since Python no
+    longer runs other threads then, app.py's last resort included. So it is left out."""
+    if _asked:
+        for out in (sys.stdout, sys.stderr):
+            try:
+                out.flush()
+            except (AttributeError, OSError, ValueError):  # no window, or closed already
+                pass
+        os._exit(0)
 
 
 def wants_tls(env=os.environ) -> bool:
@@ -58,6 +87,8 @@ def use_own_tools(env=None, is_packaged=None) -> str | None:
 
 
 def main() -> None:
+    global current
+    atexit.register(_end_here)  # before anything else registers something: the first one in is called last
     from . import settings
 
     settings.load()  # before anything reads a setting: paths.py does when it is imported
@@ -89,8 +120,22 @@ def main() -> None:
                   "(or: pip install cryptography), or set RACCONTAMI_TLS=0 to silence this.", flush=True)
     import uvicorn
 
-    uvicorn.run("raccontami_sync.app:app", **start)
+    from .httpserver import Server
+
+    # what uvicorn.run() does, with a server that also ends when a phone does not answer (httpserver.py)
+    config = uvicorn.Config("raccontami_sync.app:app", **start)
+    config.load()  # the app is imported here, before the loop runs
+    current = Server(config)
+    try:
+        current.run()
+    except KeyboardInterrupt:  # Ctrl+C in the window: uvicorn has stopped, and passes it on
+        pass
+    if not current.started:
+        sys.exit(3)  # as uvicorn.run() does when the start failed; it has said why
 
 
 if __name__ == "__main__":
-    main()
+    # not this copy, which is called __main__: app.py asks the module of this name to stop (request_exit)
+    from raccontami_sync import serve
+
+    serve.main()

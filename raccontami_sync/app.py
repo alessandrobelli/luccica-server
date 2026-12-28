@@ -268,6 +268,7 @@ narrations: "queue.Queue[str]" = queue.Queue()
 stopping = threading.Event()  # the server is ending on purpose (its icon, Ctrl+C): see _narration_worker
 HIDDEN = os.environ.get("RACCONTAMI_WINDOWLESS") == "1"  # started without a window (background.py)
 _lock = None  # kept open while the server runs: one server per data folder (single.py)
+_icon = None  # the icon next to the clock, while there is one (tray.py)
 power = power_off.Switch(log=log)
 
 
@@ -491,7 +492,7 @@ def _free_bytes() -> int | None:
 
 @asynccontextmanager
 async def _lifespan(_app):
-    global _lock
+    global _lock, _icon
     _lock = single.take(DATA)  # before anything looks at the jobs: see single.py
     if _lock is None:
         log(f"NOT STARTED: a Lùccica server is already running on {DATA}. Use that one (its icon next to the "
@@ -528,6 +529,7 @@ async def _lifespan(_app):
     icon = tray.start(NAME, work_summary, work_can, hold_everything, continue_everything, stop_server, log, folder=DATA,
                       connect=lambda: connect_window.facts(for_phone, TOKEN, token_file, code, tray.own_port()), pair=pair,
                       window=desk.show if desk else None, clean_up=clean_up_downloads if narrate.PACKAGED else None)
+    _icon = icon
 
     def startup(token: str | None) -> list:
         """The start-up block's sections (banner.py); [token] None says which file holds it instead."""
@@ -1470,19 +1472,57 @@ def clean_up_downloads() -> None:
     stop_server()
 
 
+VOICE_STOPS = 1.5  # seconds for a voice that is speaking to be stopped by its watcher (narrate.py)
+LAST_RESORT = 5.0  # seconds the server gets to end by itself, once asked
+_leaving = threading.Lock()  # taken once, by the first _leave(), and never given back
+
+
+def _later(seconds: float, then) -> None:
+    timer = threading.Timer(seconds, then)
+    timer.daemon = True  # never what the program waits for at its end
+    timer.start()
+
+
 def stop_server() -> None:
-    """Stops the server from its icon. A narration in progress is stopped first and left as it is on
-    disk ("running"), so the next start asks about it; it is never marked as failed."""
-    import signal
+    """Stops the server from its icon or its window. A narration in progress is stopped first and left as it is on
+    disk ("running"), so the next start asks about it; it is never marked as failed. Asked again, it does not wait
+    any longer, unless a voice is being stopped: left alone it would go on, on the graphics card."""
+    if not stopping.is_set():
+        log("stopping, asked from the icon: unfinished work is kept and asked about at the next start")
+        stopping.set()
+        _later(VOICE_STOPS, _leave)
+    elif not any(j.state == "running" and j.kind == "narrate" for j in list(jobs.values())):
+        _leave()
 
-    log("stopping, asked from the icon: unfinished work is kept and asked about at the next start")
-    stopping.set()
 
-    def leave():
-        # the same as Ctrl+C in the window: uvicorn closes what is open and ends
-        signal.raise_signal(signal.SIGINT)
+def _leave() -> None:
+    """Ends the server, once however often it is asked."""
+    from . import serve
 
-    threading.Timer(1.5, leave).start()  # time for the voice to be stopped by its watcher
+    if not _leaving.acquire(blocking=False):
+        return
+    _later(LAST_RESORT, _end_now)
+    if not serve.request_exit():
+        import signal
+
+        signal.raise_signal(signal.SIGINT)  # started by the uvicorn command: the same as Ctrl+C in its window
+
+
+def _end_now() -> None:
+    """The last resort: something (a library's thread, the graphics card) keeps the program from ending."""
+    def tidy():
+        log(f"the server did not end by itself in {LAST_RESORT:.0f} s: ended now; unfinished work is kept")
+        if _icon is not None:
+            _icon.stop()
+        if _lock is not None:
+            _lock.close()
+        if desktopwindow.current:
+            desktopwindow.current.stop()
+
+    tidying = threading.Thread(target=tidy, daemon=True)
+    tidying.start()
+    tidying.join(2)  # what hangs may hang this too
+    os._exit(0)
 
 
 @app.post("/v1/jobs/{job_id}/hold", dependencies=[Depends(auth)], tags=["Server page"], summary="Put a job on hold",
