@@ -32,7 +32,12 @@ audiobook syncs (unless RACCONTAMI_ONE_JOB=1: then they take turns, for small GP
 They resume after a restart from the last finished piece.
 
 Every request needs "Authorization: Bearer <token>". The token is read from
-RACCONTAMI_TOKEN or from <data>/token.txt, created on first start.
+RACCONTAMI_TOKEN or from <data>/token.txt, created on first start. It is the first reader's; each
+other reader has a token, a library, positions, notes and groups of their own, sees only the jobs
+they sent, and cannot manage the server (readers.py):
+
+  GET/POST /v1/readers, PUT/DELETE /v1/readers/{id}, POST /v1/readers/{id}/rotate   (the first reader)
+  POST /v1/server/stop       stops the server, as its icon does
 
 A job's id is a hash of its audio and tokens, so sending the same project
 twice returns the existing job (or its finished result) instead of redoing it.
@@ -54,9 +59,9 @@ import sys
 import threading
 import time
 import traceback
-import webbrowser
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated
 
 from .paths import DATA, MODELS as MODELS_DIR, ONNX, model_homes  # noqa: E402
 os.environ.update(model_homes(os.environ, MODELS_DIR))
@@ -76,7 +81,12 @@ from starlette.concurrency import run_in_threadpool  # noqa: E402
 from starlette.requests import ClientDisconnect  # noqa: E402
 from starlette.responses import JSONResponse, Response  # noqa: E402
 
-from . import aligners, apidoc, awake, banner, books, cleanup, connect_window, desktopwindow, device, envs, gpu_share, langmanage, languages, narrate, pairing, paths, pipeline, power_off, retext, serverwindow, settings, single, tray, unfinished, voices as voiceshelf  # noqa: E402
+from . import address, aligners, apidoc, awake, banner, books, cleanup, connect_window, device, envs, gpu_share, headless, langmanage, languages, narrate, pairing, paths, pipeline, power_off, retext, settings, single, unfinished, voices as voiceshelf  # noqa: E402
+HEADLESS = headless.wanted()
+if HEADLESS:  # nothing with a window is even loaded
+    desktopwindow = serverwindow = tray = headless
+else:
+    from . import desktopwindow, serverwindow, tray  # noqa: E402
 from .disk import full_as  # noqa: E402
 from .gate import Gate  # noqa: E402
 from .groups import Groups, TooMany, valid as valid_groups  # noqa: E402
@@ -86,6 +96,7 @@ from .jsonfile import read_json, write_json  # noqa: E402
 from .library import Library, LibraryError, folder as library_folder  # noqa: E402
 from .notes import MAX_BYTES as MAX_NOTES_BODY, Notes, TooLarge, valid as valid_notes  # noqa: E402
 from .positions import KEY as BOOK_KEY, Positions, valid as valid_position  # noqa: E402
+from .readers import PRIMARY, Reader, ReaderError, Readers, Stores, primary_token, senders, write_senders  # noqa: E402
 from .version import LATEST, REPORT, VERSION  # noqa: E402
 
 JOBS = DATA / "jobs"
@@ -144,22 +155,29 @@ STAGE_NAMES = {"decode": "reading the audio", "transcribe": "listening (Whisper)
                "align": "timing the words", "narrate": "preparing the voice", "encode": "writing the audio file"}
 
 
-def _token() -> str:
-    env = os.environ.get("RACCONTAMI_TOKEN")
-    if env:
-        return env
-    f = DATA / "token.txt"
-    if not f.exists():
-        f.write_text(secrets.token_urlsafe(24), encoding="utf-8")
-    return f.read_text(encoding="utf-8").strip()
+TOKEN = primary_token(os.environ, DATA)  # the first reader's
+# everybody who may use this server; the first reader's own stores are the ones opened further down
+readers = Readers(DATA, TOKEN, primary=lambda: Stores(library, positions, notes, groups), log=log)
+ADMIN_ONLY = "Only the first reader of this server can do this, with the server's own token."
 
 
-TOKEN = _token()
-
-
-def auth(authorization: str = Header(default="")):
-    if not secrets.compare_digest(authorization, f"Bearer {TOKEN}"):
+def auth(authorization: str = Header(default="")) -> Reader:
+    """Whose token it is. The gate has checked it already, before the body was read, with the same readers."""
+    reader = readers.who(authorization.encode("utf-8", "surrogateescape"))
+    if reader is None:
         raise HTTPException(status_code=401, detail="bad token")
+    return reader
+
+
+def admin_auth(reader: Reader = Depends(auth)) -> Reader:
+    """For what concerns the whole server: only the reader it belongs to."""
+    if not reader.is_primary:
+        raise HTTPException(status_code=403, detail=ADMIN_ONLY)
+    return reader
+
+
+# who is asking, in a route that depends on it. Without one (called from this program) it is the first reader
+Asking = Annotated[Reader | None, Depends(auth)]
 
 
 _saving = threading.Lock()
@@ -180,6 +198,8 @@ class JobState:
         self.bytes, self.sized_at, self.sized_state = None, -1e9, None  # how much disk it takes, measured now and then
         self.partial = None  # narrations: latest published part {"release", "audioSeconds", "toToken"}
         self.dir = JOBS / job_id
+        # who sent it (Reader.mark): they see it, and may delete it
+        self.senders: list[str] = senders(self.dir) if (self.dir / "status.json").exists() else []
         self.state = "queued"
         self.stage = "queued"
         self.progress = 0.0
@@ -253,6 +273,7 @@ class JobState:
 # one job at a time on the GPU: a narration voice and Whisper together need ~12 GB
 ONE_JOB = os.environ.get("RACCONTAMI_ONE_JOB") == "1"
 device.wanted()  # a typo in RACCONTAMI_DEVICE stops the server here, not at the first sync
+address.public_url()  # the same for RACCONTAMI_PUBLIC_URL
 pipeline.check_whisper_model(pipeline.WHISPER_MODEL)
 from whisper.tokenizer import LANGUAGES as WHISPER_LANGUAGES  # noqa: E402
 aligners.check(pipeline.ALIGN_MODELS, set(WHISPER_LANGUAGES), log)
@@ -271,6 +292,38 @@ HIDDEN = os.environ.get("RACCONTAMI_WINDOWLESS") == "1"  # started without a win
 _lock = None  # kept open while the server runs: one server per data folder (single.py)
 _icon = None  # the icon next to the clock, while there is one (tray.py)
 power = power_off.Switch(log=log)
+
+
+_sending = threading.Lock()
+
+
+def _sent(j: JobState, reader: Reader | None) -> None:
+    """Notes that [reader] sent this job, also when it was here already: the same book is the same job. A server with
+    one reader writes nothing down (readers.senders)."""
+    mark = reader.mark if reader else PRIMARY
+    with _sending:
+        if mark not in j.senders:
+            j.senders = [*j.senders, mark]
+        if j.senders != senders(j.dir):
+            write_senders(j.dir, j.senders)
+
+
+def _others_want(j: JobState, reader: Reader | None) -> bool:
+    """Takes [reader] off the job when somebody else has sent it too, and says whether that is so: it stays for them."""
+    mark = reader.mark if reader else PRIMARY
+    with _sending:
+        here = {r.mark for r in readers.all()}  # without those who were removed since
+        others = [m for m in j.senders if m != mark and m in here]
+        if others and j.senders != others:
+            j.senders = others
+            write_senders(j.dir, others)
+        return bool(others)
+
+
+def _job_of(job_id: str, reader: Reader | None) -> JobState | None:
+    """The job, when [reader] may see it: the first reader sees all, the others what they sent."""
+    j = jobs.get(job_id)
+    return j if j is None or reader is None or reader.is_primary or reader.mark in j.senders else None
 
 
 def _check_power_off() -> None:
@@ -476,6 +529,16 @@ def _free_bytes() -> int | None:
         return None
 
 
+def _show_page() -> None:
+    """A second start on this data folder shows the server that runs: its page, where there is a browser."""
+    if HEADLESS:
+        log("a second start on this data folder was refused: this server goes on")
+        return
+    import webbrowser
+
+    webbrowser.open(address.own_url())
+
+
 @asynccontextmanager
 async def _lifespan(_app):
     global _lock, _icon
@@ -493,48 +556,52 @@ async def _lifespan(_app):
     _load_existing()
     if gone := uploads.cleanup(UPLOAD_MAX_AGE_S):
         log(f"{gone} unfinished upload(s) from over a week ago deleted")
-    try:
-        if library and (gone := library.cleanup(UPLOAD_MAX_AGE_S)):
-            log(f"{gone} file(s) in the library that no story uses deleted")
-    except OSError as e:  # a drive that went away: the server starts, the library tries again at the next start
-        log(f"the library could not be cleaned up: {e}")
+    for reader in readers.all():
+        try:
+            if reader.library and (gone := reader.library.cleanup(UPLOAD_MAX_AGE_S)):
+                log(f"{gone} file(s) in the library that no story uses deleted" + ("" if reader.is_primary else f" ({reader.id})"))
+        except OSError as e:  # a drive that went away: the server starts, the library tries again at the next start
+            log(f"the library could not be cleaned up: {e}")
     threading.Thread(target=_worker, daemon=True).start()
     threading.Thread(target=_narration_worker, daemon=True).start()
-    import torch
 
     code = os.environ.get("RACCONTAMI_TLS_CODE")  # set by serve.py when the link is encrypted
-    address = tray.lan_address()
-    for_phone = tray.own_url().replace("localhost", address).rstrip("/") if address else None
-    token_file = DATA / "token.txt"
+    for_phone, public = address.phone_url(), address.public_url() is not None
+    token_file = "RACCONTAMI_TOKEN, where the server is started" if os.environ.get("RACCONTAMI_TOKEN") else DATA / "token.txt"
     waiting = [j for j in jobs.values() if j.state == "queued"]
     held = [j for j in jobs.values() if j.state == unfinished.HELD]
-    # the token is read by somebody at this computer, as in the window; with RACCONTAMI_TOKEN there is no file
     desk = desktopwindow.current
     # the QR code of the windows: address, token and certificate in one scan (pairing.py); never logged
-    pair = pairing.payload(for_phone, TOKEN, os.environ.get("RACCONTAMI_TLS_PIN"))
+    pair = address.pair(for_phone, TOKEN)
     icon = tray.start(NAME, work_summary, work_can, hold_everything, continue_everything, stop_server, log, folder=DATA,
-                      connect=lambda: connect_window.facts(for_phone, TOKEN, token_file, code, tray.own_port()), pair=pair,
+                      connect=lambda: connect_window.facts(for_phone, TOKEN, token_file, code, address.own_port(), public), pair=pair,
                       window=desk.show if desk else None, clean_up=clean_up_downloads if narrate.PACKAGED else None)
     _icon = icon
 
     def startup(token: str | None) -> list:
         """The start-up block's sections (banner.py); [token] None says which file holds it instead."""
         voices = narrate.voices(DATA)
+        wrong = address.warning()
         return [
             ("CONNECT THE PHONE   in the app: Settings → Server",
-             connect_window.facts(for_phone, token, token_file, code, tray.own_port())),
+             connect_window.facts(for_phone, token, token_file, code, address.own_port(), public)
+             + ([("Warning", wrong, "")] if wrong else [])
+             + ([("Readers", "python -m raccontami_sync.readers",
+                  "Shows the address, the token and a QR code (pair), and gives other people a token of their own (add).")]
+                if HEADLESS else [])),
             ("THIS SERVER", [
                 ("Name", NAME, "Shown in the app. RACCONTAMI_NAME changes it."),
-                ("GPU", _gpu_name() or "no CUDA GPU found", ""),
+                ("GPU", _gpu_name() or "none", "" if device.pick() == "cuda" else "Whisper runs on the processor, which takes much longer."),
                 ("GPU share", f"{gpu_share.read(GPU_SHARE_FILE)} %",
                  "Below 100 the work pauses between its steps, so the computer stays usable; jobs take longer. "
                  "RACCONTAMI_GPU_SHARE sets it at each start, the page changes it while jobs run."),
                 ("Data", str(DATA), ""),
-                ("Page", tray.own_url(), "Open it in a browser: it shows the work, puts it on hold or continues it."),
+                ("Page", address.own_url(), "Open it in a browser: it shows the work, puts it on hold or continues it."),
+            ] + ([] if HEADLESS else [
                 ("Icon", "next to the clock" if icon else "none",
                  "Opens the page and the Connect window, puts the work on hold, stops the server. Windows may "
                  "keep it behind the small arrow there." if icon else tray.unavailable() or ""),
-            ]),
+            ])),
             ("MODELS", [
                 ("Sync", f"Whisper {pipeline.WHISPER_MODEL}",
                  "Syncs and narrations take turns on the GPU (RACCONTAMI_ONE_JOB)." if ONE_JOB else ""),
@@ -553,19 +620,22 @@ async def _lifespan(_app):
 
     # the token goes to the window only, never into a log: logs get shared when asking for help.
     # Without a window what is printed ends in a file, so the token is not printed then either.
-    shown = startup(None if HIDDEN else TOKEN)
+    # The same for a server without a desktop whose output nobody is reading: a service's log keeps it
+    shown = startup(None if HIDDEN or (HEADLESS and not headless.shows_token()) else TOKEN)
     if serverwindow.current:  # the start-up window first, then the Activity window opens under it
-        serverwindow.current.status = lambda: (work_summary(), tray.own_url())
+        serverwindow.current.status = lambda: (work_summary(), address.own_url())
         log_block(banner.render(startup(None)), window=(f"Lùccica Server {VERSION}", shown))
         log(f"Lùccica server {VERSION} is running")
     else:
         log(f"Lùccica server {VERSION} is running")
         log_block(banner.render(startup(None)), shown=banner.render(shown))
+        if HEADLESS and pair and headless.shows_token() and (picture := pairing.terminal(pair, encoding=sys.stdout.encoding)):
+            print(f"{picture}\n{pairing.NOTE}", flush=True)  # on the screen only, never in server.log
     # a later start from the Start menu or a shortcut shows this server instead of refusing (single.py)
-    single.listen(DATA, desk.show if desk else lambda: webbrowser.open(tray.own_url()))
+    single.listen(DATA, desk.show if desk else _show_page)
     asked = os.environ.get("RACCONTAMI_SHOW_WINDOW") == "1"
     if desk:  # the real window gets the token (in its fields, never in a log) and what it needs to act
-        desk.status = lambda: (work_summary(), tray.own_url())
+        desk.status = lambda: (work_summary(), address.own_url())
         desk.quit_server, desk.has_icon = stop_server, icon is not None
         desk.block(f"Lùccica Server {VERSION}", startup(TOKEN), pair=pair)
         if asked or icon is None:  # without an icon the window is the only way to see and stop the server
@@ -577,6 +647,8 @@ async def _lifespan(_app):
                          if held else ""))
     yield
     stopping.set()  # also on Ctrl+C: a narration that is still being stopped is not written down as failed
+    if HEADLESS:  # asked by a signal (systemctl stop, docker stop, Ctrl+C), there is nobody to end it if it hangs
+        _later(LAST_RESORT, _end_now)
     if icon is not None:
         icon.stop()
     if desk:
@@ -588,15 +660,15 @@ app = FastAPI(title="Lùccica server", version=VERSION, lifespan=_lifespan,
 OPEN_PATHS = ("/v1/hello", "/")  # no token needed
 # what an app cannot see from the other fields of /v1/health (docs/api.md): "code" among a story's files in the
 # library, "silent" in a sync, the routes of the notes and of the groups, "pictures" among a story's files, the
-# routes of the voices and "voice" in a narration. A name stays for good once a server has said it
-CAPABILITIES = ("libraryCode", "syncSilent", "notes", "groups", "libraryPictures", "voiceChoice")
+# routes of the voices and "voice" in a narration, readers with a token each and "reader" in /v1/health. A name stays for good once a server has said it
+CAPABILITIES = ("libraryCode", "syncSilent", "notes", "groups", "libraryPictures", "voiceChoice", "multiUser")
 apidoc.install(app, OPEN_PATHS)  # the API reference: /openapi.json, the docs site (tools/export_openapi.py)
 # token and size are checked here, before any of a request's body is read (see gate.py)
 MAX_UPLOAD = 4 * 1024 ** 3  # an audiobook; long ones are around 1 GB
 uploads = Uploads(DATA / "uploads", MAX_UPLOAD)  # audiobooks sent in pieces (uploads.py)
 UPLOAD_MAX_AGE_S = 7 * 24 * 3600  # an upload never finished is deleted after a week
 MAX_BODY = 64 * 1024 ** 2  # everything else, the text of a long book included
-app.add_middleware(Gate, token=TOKEN, open_paths=OPEN_PATHS, default_limit=MAX_BODY,
+app.add_middleware(Gate, token=lambda given: readers.who(given) is not None, open_paths=OPEN_PATHS, default_limit=MAX_BODY,
                    limits={"/v1/jobs": MAX_UPLOAD, "/v1/notes/": MAX_NOTES_BODY})
 
 
@@ -609,22 +681,23 @@ def hello():
 
 @app.get("/v1/health", dependencies=[Depends(auth)], tags=["Connect"], summary="Check the token and what the server can do",
          responses=apidoc.answers(apidoc.Health))
-def health():
-    import torch
-
+def health(reader: Reader = Depends(auth)):
+    kept = reader.library
     return {"ok": True, "version": app.version, "name": NAME, "capabilities": list(CAPABILITIES),
+            # whose token it is: always a text, and absent for a first reader who gave no name
+            **({"reader": reader.name} if reader.name else {}),
             "gpu": _gpu_name(),
             "freeBytes": _free_bytes(),
             "gpuShare": gpu_share.read(GPU_SHARE_FILE),
-            # for the page; absent where the server cannot turn its computer off
-            **({"powerOff": {"pending": power.pending()}} if power_off.available() else {}),
+            # for the page; absent where the server cannot turn its computer off, or this reader may not
+            **({"powerOff": {"pending": power.pending()}} if power_off.available() and reader.is_primary else {}),
             # for the page's "Check for a newer version", asked only when pressed; a Windows app package is
             # updated by Windows, so it has no check and the page says updates arrive by themselves
             "latestUrl": None if narrate.PACKAGED else LATEST,
             "updatesBySelf": narrate.PACKAGED,
             "reportUrl": REPORT,  # the page's "Report a problem"
             # absent when it is turned off: the app then offers nothing of it
-            **({"library": {"version": 1, **library.summary(), "maxFileBytes": MAX_UPLOAD}} if library else {}),
+            **({"library": {"version": 1, **kept.summary(), "maxFileBytes": MAX_UPLOAD}} if kept else {}),
             "queue": work.qsize(), "languages": sorted(pipeline.ALIGN_MODELS),
             "narration": {lang: v.get("label", v["engine"]) for lang, v in narrate.voices(DATA).items()},
             # the voices a text or a narrator can be given, per language (none: one voice only). The default is last here,
@@ -647,14 +720,14 @@ def _outdated(j: JobState) -> bool:
 @app.post("/v1/jobs", dependencies=[Depends(auth)], tags=["Sync an audiobook"], summary="Send an audiobook and its text",
           openapi_extra=apidoc.body(apidoc.SyncUpload, "multipart/form-data"),
           responses=apidoc.answers(apidoc.Job, {400: "meta does not fit, or the server does not have the language"}))
-async def create_job(request: Request):
+async def create_job(request: Request, reader: Asking = None):
     # read here, not with File/Form: a long book's meta is over Starlette's 1 MB per field
     try:
         audio, meta = await read_job_form(request, meta_limit=MAX_BODY)
     except ClientDisconnect:
         return _hung_up()
     try:
-        return await run_in_threadpool(_create_job, audio, meta)
+        return await run_in_threadpool(_create_job, audio, meta, reader)
     finally:
         await request.close()  # the form's temporary file: the audio has been copied out of it
 
@@ -686,7 +759,7 @@ def _sync_meta(m, what: str = "meta") -> tuple[str, list[str], list[int]]:
     return lang, tokens, silent
 
 
-def _create_job(audio: UploadFile, meta: str):
+def _create_job(audio: UploadFile, meta: str, reader: Reader | None = None):
     try:
         m = json.loads(meta)
     except Exception:
@@ -699,10 +772,11 @@ def _create_job(audio: UploadFile, meta: str):
             h.update(chunk)
             f.write(chunk)
     suffix = Path(audio.filename or "audio.mp3").suffix.lower() or ".mp3"
-    return _job_from_file(tmp, h, suffix, m, lang, tokens, silent)
+    return _job_from_file(tmp, h, suffix, m, lang, tokens, silent, reader)
 
 
-def _job_from_file(tmp: Path, h, suffix: str, m: dict, lang: str, tokens: list[str], silent: list[int]):
+def _job_from_file(tmp: Path, h, suffix: str, m: dict, lang: str, tokens: list[str], silent: list[int],
+                   reader: Reader | None = None):
     """A sync job from a received audiobook at [tmp], whose bytes [h] has hashed. The id is the hash of
     the audio and the words, so the same book sent again, in one request or in pieces, is the same job."""
     h.update(retext.words_key(lang, tokens, silent))
@@ -710,6 +784,7 @@ def _job_from_file(tmp: Path, h, suffix: str, m: dict, lang: str, tokens: list[s
 
     if job_id in jobs and jobs[job_id].state != "failed" and not _outdated(jobs[job_id]):
         tmp.unlink()
+        _sent(jobs[job_id], reader)
         return jobs[job_id].view()
 
     j = JobState(job_id)
@@ -724,6 +799,7 @@ def _job_from_file(tmp: Path, h, suffix: str, m: dict, lang: str, tokens: list[s
     tmp.replace(j.dir / f"audio{suffix}")
     (j.dir / "meta.json").write_text(json.dumps({"lang": lang, "tokens": tokens, "silent": silent}, ensure_ascii=False), encoding="utf-8")
     unfinished.write_label(j.dir, m.get("title"), m.get("device"))  # for people: not part of what the job is
+    _sent(j, reader)
     j.save()
     jobs[job_id] = j
     work.put(job_id)
@@ -782,7 +858,7 @@ async def upload_piece(upload_id: str, offset: int, request: Request):
           openapi_extra=apidoc.body(apidoc.SyncMeta),
           responses=apidoc.answers(apidoc.Job, {400: "The body does not fit, or the language is missing",
                                                 404: "The server does not know the upload", 409: "Not every byte has arrived yet"}))
-def job_from_upload(upload_id: str, body: dict = Body(...)):
+def job_from_upload(upload_id: str, body: dict = Body(...), reader: Asking = None):
     lang, tokens, silent = _sync_meta(body)
     try:
         part = uploads.complete_file(upload_id)
@@ -793,7 +869,7 @@ def job_from_upload(upload_id: str, body: dict = Body(...)):
     with open(part, "rb") as f:
         while chunk := f.read(1 << 20):
             h.update(chunk)
-    view = _job_from_file(part, h, suffix, body, lang, tokens, silent)
+    view = _job_from_file(part, h, suffix, body, lang, tokens, silent, reader)
     uploads.remove(upload_id)  # the file has moved into the job (or was dropped as already there)
     return view
 
@@ -803,11 +879,11 @@ def job_from_upload(upload_id: str, body: dict = Body(...)):
           responses=apidoc.answers(apidoc.Job, {400: "The body does not fit, or the language is missing",
                                                 404: "The server does not know the job: send the story again",
                                                 409: "The job cannot give its audio (not listened to yet, a narration, another language)"}))
-def retext_job(job_id: str, body: dict = Body(...)):
+def retext_job(job_id: str, body: dict = Body(...), reader: Asking = None):
     """A new sync job with the old job's audio and transcript and new words: the phone read the
     book again (see retext.py), and nothing has to be sent or transcribed again."""
     lang, tokens, silent = _sync_meta(body, "body")
-    source = jobs.get(job_id)
+    source = _job_of(job_id, reader)
     if source is None:
         raise HTTPException(status_code=404, detail=unfinished.JOB_GONE)
     # the very words that job synced (the phone could not download its result): its result is the answer
@@ -817,6 +893,7 @@ def retext_job(job_id: str, body: dict = Body(...)):
 
     new_id = retext.job_id(source.dir, lang, tokens, silent)
     if new_id in jobs and jobs[new_id].state != "failed" and not _outdated(jobs[new_id]):
+        _sent(jobs[new_id], reader)
         return jobs[new_id].view()
     j = JobState(new_id)
     if j.dir.exists():
@@ -826,6 +903,7 @@ def retext_job(job_id: str, body: dict = Body(...)):
     except retext.Refused as e:
         raise HTTPException(status_code=409, detail=str(e))
     unfinished.write_label(j.dir, body.get("title"), body.get("device"))
+    _sent(j, reader)
     j.save()
     jobs[new_id] = j
     work.put(new_id)
@@ -837,7 +915,7 @@ def retext_job(job_id: str, body: dict = Body(...)):
 @app.post("/v1/narrations", dependencies=[Depends(auth)], tags=["Narrate a text"], summary="Send a text to narrate",
           openapi_extra=apidoc.body(apidoc.Narration),
           responses=apidoc.answers(apidoc.Job, {400: "The body does not fit, or the server has no voice for the language"}))
-def create_narration(body: dict = Body(...)):
+def create_narration(body: dict = Body(...), reader: Asking = None):
     try:
         lang, tokens, paragraphs = body["lang"], body["tokens"], body["paragraphs"]
         assert isinstance(tokens, list) and tokens and all(isinstance(t, str) for t in tokens)
@@ -897,11 +975,13 @@ def create_narration(body: dict = Body(...)):
         # the name can arrive later than the job: an app from before it sent one, updated since
         unfinished.write_label(j.dir, body.get("title"), body.get("device"))
         j.about = None
+        _sent(j, reader)
         return j.view()
     retry = j is not None
     j = JobState(job_id, "narrate")
     j.dir.mkdir(parents=True, exist_ok=True)  # a failed narration keeps its finished pieces
     unfinished.write_label(j.dir, body.get("title"), body.get("device"))  # for people: not part of what the job is
+    _sent(j, reader)
     (j.dir / DELETED).unlink(missing_ok=True)  # sent again after being deleted: it is wanted again
     (j.dir / "meta.json").write_text(json.dumps({"lang": lang, "tokens": tokens, "paragraphs": paragraphs, "start": start, "silent": silent,
                                                  "narrators": narrators, "cast": cast, **({"voice": resolved} if resolved else {})},
@@ -1314,10 +1394,10 @@ def delete_voice(voice_id: str):
 @app.get("/v1/jobs/{job_id}/audio", dependencies=[Depends(auth)], tags=["Narrate a text"], summary="Download the narration, or a part of it",
          responses=apidoc.answers({"type": "string", "format": "binary"}, {404: "Unknown narration, or no such part",
                                                                          409: "The narration is not done yet"}, media="audio/mp4"))
-def job_audio(job_id: str, part: int = 0):
+def job_audio(job_id: str, part: int = 0, reader: Asking = None):
     from fastapi.responses import FileResponse
 
-    j = jobs.get(job_id)
+    j = _job_of(job_id, reader)
     if j is None or j.kind != "narrate":
         raise HTTPException(status_code=404, detail="unknown narration")
     if part:
@@ -1333,13 +1413,20 @@ def job_audio(job_id: str, part: int = 0):
 
 
 @app.delete("/v1/jobs/{job_id}", dependencies=[Depends(auth)], tags=["Jobs"], summary="Delete a job",
-            responses=apidoc.answers(apidoc.Deleted, {404: "Unknown job", 409: "A sync that is running ends by itself"}))
-def delete_job(job_id: str):
+            responses=apidoc.answers(apidoc.Deleted, {403: "`everyone` is for the first reader", 404: "Unknown job",
+                                                     409: "A sync that is running ends by itself"}))
+def delete_job(job_id: str, everyone: bool = False, reader: Asking = None):
     """Deletes a narration (a running one stops within seconds), or a sync the server is not working
-    on: the phone syncs it itself now, or no longer has the story. A running sync ends by itself."""
-    j = jobs.get(job_id)
+    on: the phone syncs it itself now, or no longer has the story. A running sync ends by itself.
+    When another reader sent the same book, it stays for them. `everyone`: also then (the server's page)."""
+    if everyone and reader is not None:
+        admin_auth(reader)
+    j = _job_of(job_id, reader)
     if j is None:
         raise HTTPException(status_code=404, detail="unknown job")
+    if not everyone and _others_want(j, reader):
+        log(f"{j.label()}: deleted by one reader; kept for the others who sent it")
+        return {"deleted": job_id}
     if not unfinished.can_delete({"state": j.state, "kind": j.kind}):
         raise HTTPException(status_code=409, detail="a sync that is running cannot be stopped: it ends by itself, "
                                                     "usually within minutes")
@@ -1354,6 +1441,7 @@ def delete_job(job_id: str):
         # finish the deletion instead of narrating a story the phone no longer has
         try:
             (j.dir / DELETED).touch()
+            write_senders(j.dir, [])  # sent again before that, it is only theirs who send it
         except OSError:
             pass
     _check_power_off()  # it may have been the last one waited for
@@ -1470,11 +1558,11 @@ def _later(seconds: float, then) -> None:
 
 
 def stop_server() -> None:
-    """Stops the server from its icon or its window. A narration in progress is stopped first and left as it is on
+    """Stops the server from its icon, its window or POST /v1/server/stop. A narration in progress is stopped first and left as it is on
     disk ("running"), so the next start asks about it; it is never marked as failed. Asked again, it does not wait
     any longer, unless a voice is being stopped: left alone it would go on, on the graphics card."""
     if not stopping.is_set():
-        log("stopping, asked from the icon: unfinished work is kept and asked about at the next start")
+        log("stopping, asked from the icon or the page: unfinished work is kept and asked about at the next start")
         stopping.set()
         _later(VOICE_STOPS, _leave)
     elif not any(j.state == "running" and j.kind == "narrate" for j in list(jobs.values())):
@@ -1511,7 +1599,7 @@ def _end_now() -> None:
     os._exit(0)
 
 
-@app.post("/v1/jobs/{job_id}/hold", dependencies=[Depends(auth)], tags=["Server page"], summary="Put a job on hold",
+@app.post("/v1/jobs/{job_id}/hold", dependencies=[Depends(admin_auth)], tags=["Server page"], summary="Put a job on hold",
           responses=apidoc.answers(apidoc.Job, {404: "Unknown job", 409: "It cannot be put on hold now"}))
 def hold_job(job_id: str):
     """Stops working on a job and keeps everything it has made (see put_on_hold). It stays on hold
@@ -1525,7 +1613,7 @@ def hold_job(job_id: str):
     return j.view()
 
 
-@app.post("/v1/jobs/{job_id}/continue", dependencies=[Depends(auth)], tags=["Server page"], summary="Continue a job",
+@app.post("/v1/jobs/{job_id}/continue", dependencies=[Depends(admin_auth)], tags=["Server page"], summary="Continue a job",
           responses=apidoc.answers(apidoc.Job, {404: "Unknown job", 409: "There is nothing to continue"}))
 def continue_job(job_id: str):
     """Puts a job that is on hold, or a narration that stopped with finished pieces, back in line."""
@@ -1538,7 +1626,7 @@ def continue_job(job_id: str):
     return j.view()
 
 
-@app.post("/v1/gpu-share", dependencies=[Depends(auth)], tags=["Server page"], summary="Set how much of the graphics card the work takes",
+@app.post("/v1/gpu-share", dependencies=[Depends(admin_auth)], tags=["Server page"], summary="Set how much of the graphics card the work takes",
           openapi_extra=apidoc.body(apidoc.GpuShare), responses=apidoc.answers(apidoc.GpuShare, {400: "Not a share from 10 to 100"}))
 def set_gpu_share(body: dict = Body(...)):
     """{"share": 10-100}: the share of the graphics card the work may take from now on, running
@@ -1552,7 +1640,7 @@ def set_gpu_share(body: dict = Body(...)):
     return {"share": share}
 
 
-@app.post("/v1/jobs/{job_id}/power-off", dependencies=[Depends(auth)], tags=["Server page"],
+@app.post("/v1/jobs/{job_id}/power-off", dependencies=[Depends(admin_auth)], tags=["Server page"],
           summary="Turn the computer off when a job has ended", openapi_extra=apidoc.body(apidoc.PowerOff),
           responses=apidoc.answers(apidoc.PowerOff, {400: "on and onFail are true or false", 404: "Unknown job",
                                                      409: "There is nothing to wait for, or this is not Windows"}))
@@ -1575,7 +1663,7 @@ def set_power_off(job_id: str, body: dict = Body(...)):
     return {"on": j.power_off, "onFail": j.power_off_on_fail}
 
 
-@app.post("/v1/power-off/cancel", dependencies=[Depends(auth)], tags=["Server page"], summary="Cancel the shutdown",
+@app.post("/v1/power-off/cancel", dependencies=[Depends(admin_auth)], tags=["Server page"], summary="Cancel the shutdown",
           responses=apidoc.answers(apidoc.PowerOffState, {409: "There is none to cancel"}))
 def cancel_power_off():
     """Stops the server's countdown to turning the computer off."""
@@ -1584,13 +1672,13 @@ def cancel_power_off():
     return {"pending": False}
 
 
-@app.post("/v1/hold", dependencies=[Depends(auth)], tags=["Server page"], summary="Put everything on hold", responses=apidoc.answers(apidoc.Message))
+@app.post("/v1/hold", dependencies=[Depends(admin_auth)], tags=["Server page"], summary="Put everything on hold", responses=apidoc.answers(apidoc.Message))
 def hold_all():
     """Puts everything that can be on hold: what waits first, then what runs (see hold_everything)."""
     return {"message": hold_everything()}
 
 
-@app.post("/v1/continue", dependencies=[Depends(auth)], tags=["Server page"], summary="Continue everything on hold",
+@app.post("/v1/continue", dependencies=[Depends(admin_auth)], tags=["Server page"], summary="Continue everything on hold",
           responses=apidoc.answers(apidoc.Message))
 def continue_all():
     """Continues everything that is on hold."""
@@ -1631,7 +1719,7 @@ def list_languages():
             "shared": not langmanage.ours(HUB, MODELS_DIR), "adding": dict(ADDING), "narrator": languages.NARRATOR}
 
 
-@app.post("/v1/languages/{code}/remove", dependencies=[Depends(auth)], tags=["Server page"], summary="Remove a language",
+@app.post("/v1/languages/{code}/remove", dependencies=[Depends(admin_auth)], tags=["Server page"], summary="Remove a language",
           openapi_extra=apidoc.body(apidoc.RemoveLanguage, required=False),
           responses=apidoc.answers(errors={400: "The last language, or one that is not installed", 409: "Not now: see the detail"}))
 def remove_language(code: str, body: dict = Body(default={})):
@@ -1691,7 +1779,7 @@ def _add_language(code: str, description: str) -> None:
         log(f"adding {lang['name']} failed: {e}")
 
 
-@app.post("/v1/languages/{code}/add", dependencies=[Depends(auth)], tags=["Server page"], summary="Add a language",
+@app.post("/v1/languages/{code}/add", dependencies=[Depends(admin_auth)], tags=["Server page"], summary="Add a language",
           openapi_extra=apidoc.body(apidoc.AddLanguage, required=False),
           responses=apidoc.answers(errors={400: "Already installed", 404: "A language the server does not know",
                                            409: "Not now: see the detail"}))
@@ -1727,12 +1815,14 @@ def _facts(j: JobState) -> dict:
 
 
 @app.get("/v1/jobs", dependencies=[Depends(auth)], tags=["Server page"], summary="Every job, with details for the page")
-def list_jobs():
+def list_jobs(reader: Asking = None):
     """Every job the server knows, for its own page: what the phone sees of each, what it is in words,
-    and what can be done with it now."""
+    and what can be done with it now. For a reader who is not the first one, the jobs they sent."""
     out = []
     now = time.monotonic()
     for j in list(jobs.values()):
+        if _job_of(j.id, reader) is None:
+            continue
         details = dict(_facts(j))
         if j.kind == "narrate":
             if j.pieces_total is None:
@@ -1764,11 +1854,13 @@ def list_jobs():
 
 @app.get("/v1/books", dependencies=[Depends(auth)], tags=["Server page"], summary="The books kept on this computer, and the space each takes",
          responses=apidoc.answers(apidoc.Books))
-def list_books():
+def list_books(reader: Asking = None):
     """Finished jobs and the stories of the library, each book once, largest first. A job and a story that share
-    their audio are one book: deleting it means deleting both (see books.py)."""
-    done = [(j.id, j.kind, _facts(j), j.dir) for j in list(jobs.values()) if j.state == "done"]
-    found = books.shelf(library.folders() if library else [], done)
+    their audio are one book: deleting it means deleting both (see books.py). Each reader sees their own library and
+    the jobs they sent; the first reader every job, but not the others' libraries."""
+    kept = reader.library if reader else library
+    done = [(j.id, j.kind, _facts(j), j.dir) for j in list(jobs.values()) if j.state == "done" and _job_of(j.id, reader)]
+    found = books.shelf(kept.folders() if kept else [], done)
     return {"books": found, "bytes": sum(b["bytes"] for b in found)}
 
 
@@ -1784,10 +1876,11 @@ def page():
 
 @app.get("/v1/jobs/{job_id}", dependencies=[Depends(auth)], tags=["Jobs"], summary="Follow a job",
          responses=apidoc.answers(apidoc.Job, {404: "The server does not know the job: send it again"}))
-def job_status(job_id: str):
-    if job_id not in jobs:  # still 404, which app 0.1.5 shows as "Server error 404: <detail>"
+def job_status(job_id: str, reader: Asking = None):
+    j = _job_of(job_id, reader)
+    if j is None:  # still 404, which app 0.1.5 shows as "Server error 404: <detail>"
         raise HTTPException(status_code=404, detail=unfinished.JOB_GONE)
-    return jobs[job_id].view()
+    return j.view()
 
 
 # ---- reading positions, so another phone or tablet continues where this one stopped
@@ -1797,14 +1890,14 @@ positions = Positions(DATA / "positions.json")
 
 @app.get("/v1/positions", dependencies=[Depends(auth)], tags=["Reading positions"], summary="Where the reader is in every book",
          responses=apidoc.answers(apidoc.Positions))
-def all_positions():
-    return {"books": positions.all()}
+def all_positions(reader: Reader = Depends(auth)):
+    return {"books": reader.positions.all()}
 
 
 @app.get("/v1/positions/{key}", dependencies=[Depends(auth)], tags=["Reading positions"], summary="Where the reader is in a book",
          responses=apidoc.answers(apidoc.Position, {404: "No position for this book yet"}))
-def get_position(key: str):
-    found = positions.get(key)
+def get_position(key: str, reader: Reader = Depends(auth)):
+    found = reader.positions.get(key)
     if found is None:
         raise HTTPException(status_code=404, detail="no position for this book")
     return found
@@ -1813,11 +1906,11 @@ def get_position(key: str):
 @app.put("/v1/positions/{key}", dependencies=[Depends(auth)], tags=["Reading positions"], summary="Say where the reader is",
          openapi_extra=apidoc.body(apidoc.PositionIn),
          responses=apidoc.answers(apidoc.Position, {400: "The body or the key does not fit"}))
-def put_position(key: str, body: dict = Body(...)):
+def put_position(key: str, body: dict = Body(...), reader: Reader = Depends(auth)):
     given = valid_position(key, body)
     if given is None:
         raise HTTPException(status_code=400, detail="body must be JSON with token, at and device; the key is the book's hash")
-    return positions.put(key, *given)  # the newest known, which may be another device's
+    return reader.positions.put(key, *given)  # the newest known, which may be another device's
 
 
 # ---- the notes made in the books (notes.py), so another device has them too
@@ -1832,16 +1925,16 @@ def _book_key(key: str) -> None:
 
 @app.get("/v1/notes", dependencies=[Depends(auth)], tags=["Notes"], summary="Every book with notes",
          responses=apidoc.answers(apidoc.NotesList))
-def list_notes():
+def list_notes(reader: Reader = Depends(auth)):
     """The books the server keeps notes or delete marks of, the last changed first."""
-    return {"books": notes.all()}
+    return {"books": reader.notes.all()}
 
 
 @app.get("/v1/notes/{key}", dependencies=[Depends(auth)], tags=["Notes"], summary="One book's notes",
          responses=apidoc.answers(apidoc.BookNotes, {400: "The key does not fit", 404: "No notes for this book"}))
-def get_notes(key: str):
+def get_notes(key: str, reader: Reader = Depends(auth)):
     _book_key(key)
-    found = notes.get(key)
+    found = reader.notes.get(key)
     if found is None:
         raise HTTPException(status_code=404, detail="no notes for this book")
     return found
@@ -1851,7 +1944,7 @@ def get_notes(key: str):
          openapi_extra=apidoc.body(apidoc.PutBookNotes),
          responses=apidoc.answers(apidoc.BookNotes, {400: "The body or the key does not fit, or the book would have too many notes",
                                                      507: "The drive is full"}))
-def put_notes(key: str, body: dict = Body(...)):
+def put_notes(key: str, body: dict = Body(...), reader: Reader = Depends(auth)):
     """Merged note by note: of two versions of a note the newer wins, and a note that is missing is not deleted."""
     given = valid_notes(key, body)
     if given is None:
@@ -1859,17 +1952,17 @@ def put_notes(key: str, body: dict = Body(...)):
                                                     "lang; the key is the book's hash")
     try:
         with full_as(HTTPException):
-            return notes.put(key, *given)
+            return reader.notes.put(key, *given)
     except TooLarge:
         raise HTTPException(status_code=400, detail="This book has more notes than the server keeps.")
 
 
 @app.delete("/v1/notes/{key}", dependencies=[Depends(auth)], tags=["Notes"], summary="Delete a book's notes from the server",
             responses=apidoc.answers(apidoc.DeletedNotes, {400: "The key does not fit", 404: "No notes for this book"}))
-def delete_notes(key: str):
+def delete_notes(key: str, reader: Reader = Depends(auth)):
     """For the server's page. The marks go too: a device that has the notes and sends them again brings them back."""
     _book_key(key)
-    if not notes.delete(key):
+    if not reader.notes.delete(key):
         raise HTTPException(status_code=404, detail="no notes for this book")
     log(f"notes: those of book {key[:8]} deleted")
     return {"deleted": key}
@@ -1882,22 +1975,22 @@ groups = Groups(DATA / "groups.json")
 
 @app.get("/v1/groups", dependencies=[Depends(auth)], tags=["Book groups"], summary="The groups on the shelf",
          responses=apidoc.answers(apidoc.BookGroups))
-def get_groups():
-    return groups.get()
+def get_groups(reader: Reader = Depends(auth)):
+    return reader.groups.get()
 
 
 @app.put("/v1/groups", dependencies=[Depends(auth)], tags=["Book groups"], summary="Send the groups and take the merged ones",
          openapi_extra=apidoc.body(apidoc.PutBookGroups),
          responses=apidoc.answers(apidoc.BookGroups, {400: "The body does not fit, or there would be too many groups",
                                                       507: "The drive is full"}))
-def put_groups(body: dict = Body(...)):
+def put_groups(body: dict = Body(...), reader: Reader = Depends(auth)):
     """Merged group by group, as the notes are. A book is left in one group only: the group changed last."""
     given = valid_groups(body)
     if given is None:
         raise HTTPException(status_code=400, detail="body must be JSON with groups and deleted")
     try:
         with full_as(HTTPException):
-            return groups.put(*given)
+            return reader.groups.put(*given)
     except TooMany:
         raise HTTPException(status_code=400, detail="There are more groups than the server keeps.")
 
@@ -1918,10 +2011,12 @@ def _open_library() -> Library | None:
 library = _open_library()
 
 
-def _library() -> Library:
-    if library is None:
+def _library(reader: Reader = Depends(auth)) -> Library:
+    """The library of who is asking."""
+    kept = reader.library
+    if kept is None:
         raise LibraryError(404, "This server keeps no library.")
-    return library
+    return kept
 
 
 @app.exception_handler(LibraryError)
@@ -1929,14 +2024,14 @@ def _library_error(_request, e: LibraryError):
     return JSONResponse({"detail": str(e), **e.extra}, status_code=e.status)
 
 
-def _with_position(story: dict) -> dict:
-    position = positions.get(story["textKey"])
+def _with_position(story: dict, reader: Reader) -> dict:
+    position = reader.positions.get(story["textKey"])
     return {**story, "position": position} if position else story
 
 
-def _job_audio(job_id: str) -> Path:
+def _job_audio(job_id: str, reader: Reader) -> Path:
     """The audio of a finished job: the audiobook the phone sent, or the narration made from its text."""
-    j = jobs.get(job_id)
+    j = _job_of(job_id, reader)
     if j is None:
         raise LibraryError(404, "The server does not have this job: send the audio.")
     if j.state != "done":
@@ -1949,17 +2044,16 @@ def _job_audio(job_id: str) -> Path:
 
 @app.get("/v1/library", dependencies=[Depends(auth)], tags=["Library"], summary="Every story the server keeps",
          responses=apidoc.answers(apidoc.Shelf, {404: "This server keeps no library"}))
-def list_library():
-    kept = _library()
+def list_library(kept: Library = Depends(_library), reader: Reader = Depends(auth)):
     size = kept.summary()
-    return {"stories": [_with_position(s) for s in kept.stories()], "gone": kept.marks(),
+    return {"stories": [_with_position(s, reader) for s in kept.stories()], "gone": kept.marks(),
             "bytes": size["bytes"], "freeBytes": size["freeBytes"]}
 
 
 @app.get("/v1/library/{story_id}", dependencies=[Depends(auth)], tags=["Library"], summary="One story's manifest",
          responses=apidoc.answers(apidoc.StoryWithPosition, {404: "Unknown story", 410: "Deleted: `gone` has the mark"}))
-def get_story(story_id: str):
-    return _with_position(_library().get(story_id))
+def get_story(story_id: str, kept: Library = Depends(_library), reader: Reader = Depends(auth)):
+    return _with_position(kept.get(story_id), reader)
 
 
 @app.put("/v1/library/{story_id}", dependencies=[Depends(auth)], tags=["Library"], summary="Keep a story, or its newest change",
@@ -1967,8 +2061,8 @@ def get_story(story_id: str):
          responses=apidoc.answers(apidoc.KeptStory, {400: "The manifest does not fit",
                                                      409: "Files are missing: `missing` names them. Send them, then the manifest again",
                                                      410: "Deleted since: `gone` has the mark", 507: "The drive is full"}))
-def put_story(story_id: str, body: dict = Body(...)):
-    answer = _library().put(story_id, body)
+def put_story(story_id: str, body: dict = Body(...), kept: Library = Depends(_library)):
+    answer = kept.put(story_id, body)
     if answer["kept"] == "yours":
         log(f"library: story {story_id} kept, {sum(f['bytes'] for f in answer['story']['files'].values()) / 1e6:.0f} MB")
     return answer
@@ -1977,8 +2071,9 @@ def put_story(story_id: str, body: dict = Body(...)):
 @app.delete("/v1/library/{story_id}", dependencies=[Depends(auth)], tags=["Library"], summary="Delete a story from the library",
             responses=apidoc.answers(apidoc.GoneStory, {400: "where, at or device does not fit", 404: "The server never had it",
                                                         409: "Changed after `at`, so it stays: `story` has it"}))
-def delete_story(story_id: str, where: str, device: str, at: int | None = None, deviceName: str = ""):  # noqa: N803  the name in the address
-    mark = _library().remove(story_id, where, at, device, deviceName)
+def delete_story(story_id: str, where: str, device: str, at: int | None = None, deviceName: str = "",  # noqa: N803  the name in the address
+                 kept: Library = Depends(_library)):
+    mark = kept.remove(story_id, where, at, device, deviceName)
     log(f"library: story {story_id} deleted ({where})")
     return {"gone": mark}
 
@@ -1989,12 +2084,11 @@ def delete_story(story_id: str, where: str, device: str, at: int | None = None, 
                                                        404: "The upload, or the job's audio, is not there",
                                                        409: "The upload or the job is not finished",
                                                        422: "The bytes have another hash: send them again", 507: "The drive is full"}))
-def attach_file(story_id: str, sha256: str, body: dict = Body(...)):
+def attach_file(story_id: str, sha256: str, body: dict = Body(...), kept: Library = Depends(_library), reader: Reader = Depends(auth)):
     """The file is a finished upload, or the audio of a finished job, which then does not have to be sent."""
-    kept = _library()
     upload, job = body.get("upload"), body.get("job")
     if isinstance(job, str):
-        return kept.attach(story_id, sha256, _job_audio(job))
+        return kept.attach(story_id, sha256, _job_audio(job, reader))
     if not isinstance(upload, str):
         raise HTTPException(status_code=400, detail="body must be JSON with upload or job")
     try:
@@ -2016,11 +2110,84 @@ def attach_file(story_id: str, sha256: str, body: dict = Body(...)):
 @app.get("/v1/library/{story_id}/files/{sha256}", dependencies=[Depends(auth)], tags=["Library"], summary="Download a story's file",
          responses=apidoc.answers({"type": "string", "format": "binary"}, {404: "The story does not have this file now"},
                                   media="application/octet-stream"))
-def library_file(story_id: str, sha256: str):
+def library_file(story_id: str, sha256: str, kept: Library = Depends(_library)):
     """Answers `Range: bytes=N-` with `206`, so a download that stopped goes on from there."""
     from fastapi.responses import FileResponse
 
-    return FileResponse(_library().file(story_id, sha256), media_type="application/octet-stream")
+    return FileResponse(kept.file(story_id, sha256), media_type="application/octet-stream")
+
+
+# ---- the readers, each with a token of their own (readers.py): managed by the first one
+
+@app.exception_handler(ReaderError)
+def _reader_error(_request, e: ReaderError):
+    return JSONResponse({"detail": str(e)}, status_code=e.status)
+
+
+def _reader_view(reader: Reader) -> dict:
+    """A reader for the server's page, with what their phone needs: it holds the token, so it is for the first reader only."""
+    kept, url = reader.library, address.phone_url()
+    text = address.pair(url, reader.token)
+    rows = pairing.modules(text) if text else None
+    return {"id": reader.id, "name": reader.name, "isPrimary": reader.is_primary, "createdAt": reader.created_at or None,
+            "library": {k: v for k, v in kept.summary().items() if k != "freeBytes"} if kept else None,
+            "pairing": {"url": url, "token": reader.token, "code": os.environ.get("RACCONTAMI_TLS_CODE"), "text": text,
+                        "qr": ["".join("1" if dark else "0" for dark in row) for row in rows] if rows else None}}
+
+
+@app.get("/v1/readers", dependencies=[Depends(admin_auth)], tags=["Readers"], summary="Everybody who has a token",
+         responses=apidoc.answers(apidoc.ReaderList))
+def list_readers():
+    """The first reader, then the others in the order they were added, each with what the app needs to connect."""
+    return {"readers": [_reader_view(r) for r in readers.all()], "warning": address.warning()}
+
+
+@app.post("/v1/readers", dependencies=[Depends(admin_auth)], tags=["Readers"], summary="Add a reader",
+          openapi_extra=apidoc.body(apidoc.ReaderName),
+          responses=apidoc.answers(apidoc.ReaderInfo, {400: "No name", 409: "The name is taken, or there are too many readers"}))
+def add_reader(body: dict = Body(...)):
+    """Gives somebody a token of their own, with an empty library, no positions, notes or groups."""
+    reader = readers.add(body.get("name"))
+    log(f"reader added: {reader.name} ({reader.id})")
+    return _reader_view(reader)
+
+
+@app.put("/v1/readers/{reader_id}", dependencies=[Depends(admin_auth)], tags=["Readers"], summary="Rename a reader",
+         openapi_extra=apidoc.body(apidoc.ReaderName),
+         responses=apidoc.answers(apidoc.ReaderInfo, {400: "No name", 404: "Unknown reader", 409: "The name is taken"}))
+def rename_reader(reader_id: str, body: dict = Body(...)):
+    """`primary` is the first reader, whose name may also be empty: `/v1/health` then has no `reader`."""
+    reader = readers.rename(reader_id, body.get("name"))
+    log(f"reader renamed: {reader.name or 'no name'} ({reader.id})")
+    return _reader_view(reader)
+
+
+@app.post("/v1/readers/{reader_id}/rotate", dependencies=[Depends(admin_auth)], tags=["Readers"], summary="Give a reader a new token",
+          responses=apidoc.answers(apidoc.ReaderInfo, {400: "The first reader's token is the server's own", 404: "Unknown reader"}))
+def rotate_reader(reader_id: str):
+    """The old token stops working at once: their phones have to connect again. Their stories stay."""
+    reader = readers.rotate(reader_id)
+    log(f"reader {reader.id}: a new token; the old one no longer works")
+    return _reader_view(reader)
+
+
+@app.delete("/v1/readers/{reader_id}", dependencies=[Depends(admin_auth)], tags=["Readers"], summary="Remove a reader",
+            responses=apidoc.answers(apidoc.RemovedReader, {400: "The first reader cannot be removed", 404: "Unknown reader"}))
+def remove_reader(reader_id: str, deleteData: bool = False):  # noqa: N803  the name in the address
+    """Their token stops working at once. Their library, positions, notes and groups stay on the server's drive unless
+    `deleteData` is given; the jobs they sent stay either way, for the first reader to delete."""
+    gone = readers.remove(reader_id, deleteData)
+    log(f"reader removed: {reader_id}" + (", with their data" if deleteData and gone else ""))
+    return {"removed": reader_id, "dataDeleted": deleteData and gone}
+
+
+@app.post("/v1/server/stop", dependencies=[Depends(admin_auth)], tags=["Server page"], summary="Stop the server",
+          responses=apidoc.answers(apidoc.Stopping))
+def stop_from_afar():
+    """Ends the server within seconds, as its icon does. Unfinished work is kept. A service or a container set to start
+    again by itself comes back."""
+    stop_server()
+    return {"stopping": True}
 
 
 # ---- on-phone sync models (made by server/onnx/export_ctc.py)
@@ -2047,8 +2214,8 @@ def model_file(name: str):
 
 @app.get("/v1/jobs/{job_id}/result", dependencies=[Depends(auth)], tags=["Jobs"], summary="Get the sync file, or a part's",
          responses=apidoc.answers(apidoc.SyncFile, {404: "Unknown job, or no such part", 409: "The job is not done yet"}))
-def job_result(job_id: str, part: int = 0):
-    j = jobs.get(job_id)
+def job_result(job_id: str, part: int = 0, reader: Asking = None):
+    j = _job_of(job_id, reader)
     if j is None:
         raise HTTPException(status_code=404, detail=unfinished.JOB_GONE)
     if part:

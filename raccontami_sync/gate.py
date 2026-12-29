@@ -5,7 +5,7 @@ runs a route's dependencies, so a token check done there comes only after the la
 byte: anyone who could reach the port could fill the disk or the memory without a
 token. This sits in front and answers first:
 
-  401  the token is missing or wrong (every path except the open ones)
+  401  the token is missing or nobody's (every path except the open ones)
   413  the body is larger than the path allows, by its Content-Length or, for a body
        sent without one, as soon as more than that has arrived
 """
@@ -30,11 +30,13 @@ async def _reply(send, status: int, detail: str) -> None:
 class Gate:
     """ASGI middleware. [open_paths] need no token; [limits] maps a path to its largest
     body in bytes (a path ending in "/" stands for everything under it), any other path
-    gets [default_limit]."""
+    gets [default_limit]. [token]: the only one there is, or a function that says whether an Authorization header
+    (bytes) is somebody's: readers come and go while the server runs (readers.py)."""
 
-    def __init__(self, app, token: str, open_paths: tuple[str, ...], default_limit: int, limits: dict[str, int]):
+    def __init__(self, app, token, open_paths: tuple[str, ...], default_limit: int, limits: dict[str, int]):
         self.app = app
-        self.expected = f"Bearer {token}".encode()
+        # bytes, so a header with odd characters is simply a wrong token, not an error
+        self.known = token if callable(token) else lambda given: secrets.compare_digest(given, f"Bearer {token}".encode())
         self.open_paths = open_paths
         self.default_limit = default_limit
         self.limits = limits
@@ -44,8 +46,7 @@ class Gate:
             await self.app(scope, receive, send)
             return
         headers = {name.lower(): value for name, value in scope.get("headers", [])}
-        # bytes, so a header with odd characters is simply a wrong token, not an error
-        if not secrets.compare_digest(headers.get(b"authorization", b""), self.expected):
+        if not self.known(headers.get(b"authorization", b"")):
             await _reply(send, 401, "bad token")
             return
         path = scope["path"]

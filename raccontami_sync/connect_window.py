@@ -22,14 +22,20 @@ DARK = {"page": "#14181f", "surface": "#1c222b", "line": "#333c49", "text": "#e6
 _one = threading.Lock()  # one window at a time: a second click on the menu does not open a second one
 
 
-def facts(url: str | None, token: str | None, token_file, code: str | None, port: int = 8765) -> list[tuple[str, str, str]]:
+def facts(url: str | None, token: str | None, token_file, code: str | None, port: int = 8765,
+          public: bool = False) -> list[tuple[str, str, str]]:
     """(name, value, note) for each thing the app asks for, in the order the app asks. The app's search
-    looks on port 8765, so on another port it is told to type the address."""
-    note = ("Or tap “Search local network” in the app: it finds this server by itself." if port == 8765 else
+    looks on port 8765, so on another port it is told to type the address; [public]: an address set by
+    RACCONTAMI_PUBLIC_URL, which the search does not find either."""
+    note = ("Type this address in the app. It is the one set in RACCONTAMI_PUBLIC_URL." if public else
+            "Or tap “Search local network” in the app: it finds this server by itself." if port == 8765 else
             f"Type this address in the app: its “Search local network” looks on port 8765, and this server uses {port}.")
     out = [("Address", url or f"this computer's address on your network, port {port}", note)]
     out.append(("Token", token or f"in {token_file}", "The server's password. Paste it into the app, or type it."))
-    if code:
+    if public and url and url.startswith("https://") and not code:
+        out.append(("Code", "not needed", "The proxy in front of this server does the encryption, with a certificate phones "
+                                          "already trust: there is no code to compare and no QR code. Type the address and the token."))
+    elif code:
         out.append(("Code", code, "The app shows a code when it connects. Confirm there only if it shows this one."))
     else:
         out.append(("Code", "none", "The link is not encrypted (RACCONTAMI_TLS=0), so there is no code to compare."))

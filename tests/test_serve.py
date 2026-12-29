@@ -125,7 +125,8 @@ class StopTest(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith("RACCONTAMI_")}
         env.update(RACCONTAMI_HOME=str(home), RACCONTAMI_DATA=str(home / "data"), RACCONTAMI_MODELS=str(home / "models"),
                    RACCONTAMI_TOKEN="test", RACCONTAMI_HOST="127.0.0.1", RACCONTAMI_PORT=str(self.port),
-                   PYTHONIOENCODING="utf-8", STOP_ORDER=str(home / "order.txt"))
+                   PYTHONIOENCODING="utf-8", RACCONTAMI_HEADLESS="0",  # with its icon, also on a computer without a desktop
+                   STOP_ORDER=str(home / "order.txt"))
         self.order = home / "order.txt"
         self.said = home / "said.txt"
         with open(self.said, "wb") as out:

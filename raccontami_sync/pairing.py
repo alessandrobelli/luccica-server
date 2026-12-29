@@ -60,6 +60,24 @@ def modules(text: str) -> list[list[bool]] | None:
     return [[bool(v) for v in row] for row in qr.matrix_iter(scale=1, border=QUIET)]
 
 
+def terminal(text: str, colours: bool = True, encoding: str | None = "utf-8") -> str | None:
+    """The code as lines of text for a terminal, two rows of modules a line; None without segno. [colours]: black on
+    white whatever the terminal's own colours are. In an [encoding] without the half blocks, two characters a module."""
+    rows = modules(text)
+    if rows is None:
+        return None
+    try:
+        "▀▄█".encode(encoding or "ascii")
+    except (UnicodeEncodeError, LookupError):
+        return "\n".join("".join("  " if dark else "##" for dark in row) for row in rows)
+    if len(rows) % 2:
+        rows = rows + [[False] * len(rows[0])]
+    # the light modules are the ones drawn: without colours the usual dark terminal shows the code the right way round
+    marks = {(False, False): "█", (False, True): "▀", (True, False): "▄", (True, True): " "}
+    lines = ["".join(marks[pair] for pair in zip(top, bottom)) for top, bottom in zip(rows[::2], rows[1::2])]
+    return "\n".join(f"\x1b[97;40m{line}\x1b[0m" for line in lines) if colours else "\n".join(lines)
+
+
 def picture(parent, text: str, module: int):
     """A tkinter Canvas with the code, [module] pixels a module, dark on white whatever the window's colours; None
     without segno. Called on the window's own thread."""

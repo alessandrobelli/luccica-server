@@ -6,6 +6,8 @@ Settings, in <home>/settings.txt (see settings.py) or as environment variables:
                        or for an app that is older than the encrypted link
   RACCONTAMI_HOST      address to listen on (default 0.0.0.0, every network of this computer)
   RACCONTAMI_PORT      port (default 8765)
+  RACCONTAMI_HEADLESS=1       no window, no icon (headless.py); by itself where there is no desktop
+  RACCONTAMI_PUBLIC_URL       the address phones use from outside this network (address.py)
 """
 
 from __future__ import annotations
@@ -87,19 +89,25 @@ def use_own_tools(env=None, is_packaged=None) -> str | None:
 
 
 def main() -> None:
-    global current
+    global current, _asked
     atexit.register(_end_here)  # before anything else registers something: the first one in is called last
-    from . import settings
+    from . import address, headless, settings
 
     settings.load()  # before anything reads a setting: paths.py does when it is imported
     settings.use_gpus()  # before torch is imported: CUDA reads it once
     use_own_tools()
-    from . import serverwindow
+    try:
+        address.public_url()
+    except ValueError as e:
+        sys.exit(str(e))  # a typing mistake in the settings: a sentence, not a traceback
+    no_desktop = headless.wanted()
+    if not no_desktop:
+        from . import serverwindow
 
-    serverwindow.install()  # the Windows 95 window, in a real console; before uvicorn, so its messages pass through it
-    from . import desktopwindow
+        serverwindow.install()  # the Windows 95 window, in a real console; before uvicorn, so its messages pass through it
+        from . import desktopwindow
 
-    desktopwindow.install()  # without a console (background.py): the same look in a real window, shown when asked
+        desktopwindow.install()  # without a console (background.py): the same look in a real window, shown when asked
     from .paths import DATA
 
     start = options()
@@ -132,6 +140,8 @@ def main() -> None:
         pass
     if not current.started:
         sys.exit(3)  # as uvicorn.run() does when the start failed; it has said why
+    if no_desktop:  # stopped by a signal: the same quick end as when asked from the icon (_end_here)
+        _asked = True
 
 
 if __name__ == "__main__":

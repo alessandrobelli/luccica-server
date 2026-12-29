@@ -30,6 +30,8 @@ TAGS = [
     {"name": "Library", "description": "A copy of each finished story, so another device gets it without syncing or narrating again."},
     {"name": "Notes", "description": "The notes made in each book, merged between a reader's devices."},
     {"name": "Book groups", "description": "The groups on the shelf, merged between a reader's devices."},
+    {"name": "Readers", "description": "The people who use the server, each with a token, a library, positions, notes and groups of "
+                                       "their own. Only the first reader, whose token is the server's own, can manage them."},
     {"name": "Phone models", "description": "Model files for syncing on the phone itself."},
     {"name": "Server page", "description": "Used by the server's own page. Not part of the stable API: they may change."},
 ]
@@ -159,8 +161,11 @@ class Health(_Doc):
                         "`libraryCode`: a story in the library may have a `code` file. `syncSilent`: a sync takes `silent`. "
                         "`notes`: the `/v1/notes` routes. `groups`: the `/v1/groups` routes. `libraryPictures`: a story in "
                         "the library may have a `pictures` file. `voiceChoice`: the `/v1/voices` routes, all fields of a voice, "
-                        "and `voice` in a narration. Absent on an older server, which has none of them.",
-        examples=[["libraryCode", "syncSilent", "notes", "groups", "libraryPictures", "voiceChoice"]])
+                        "and `voice` in a narration. `multiUser`: other people can have a token and a library of their own "
+                        "(`/v1/readers`), and `reader` below says whose this one is. Absent on an older server, which has none of them.",
+        examples=[["libraryCode", "syncSilent", "notes", "groups", "libraryPictures", "voiceChoice", "multiUser"]])
+    reader: Optional[str] = Field(None, description="The name of the reader whose token it is. Absent when the server's first reader "
+                                                    "gave no name, and on a server without `multiUser`.")
     queue: int = Field(description="Syncs waiting.")
     languages: list[str] = Field(description="The languages the server syncs, as codes like `en`.")
     narration: dict[str, str] = Field(description="The languages the server narrates, each with the label of its voice.")
@@ -478,6 +483,47 @@ class Deleted(_Doc):
     deleted: str = Field(description="The job's id.")
 
 
+class ReaderName(_Doc):
+    name: str = Field(max_length=60, description="A longer one is cut. No two readers have the same.", examples=["Anna"])
+
+
+class ReaderPairing(_Doc):
+    url: Optional[str] = Field(None, description="The address phones use: `RACCONTAMI_PUBLIC_URL`, or the computer's own on its network.")
+    token: str = Field(description="The reader's token.")
+    code: Optional[str] = Field(None, description="The 20 digits to compare in the app; null when the server does not encrypt by itself.")
+    text: Optional[str] = Field(None, description="The pairing code's text (`luccica://pair?v=1&...`), or null when there can be none: "
+                                                  "then the address and the token are typed.")
+    qr: Optional[list[str]] = Field(None, description="The pairing code as a picture: one text per row, `1` a dark square, the margin included.")
+
+
+class ReaderLibrary(_Doc):
+    stories: int
+    bytes: int
+
+
+class ReaderInfo(_Doc):
+    id: str = Field(description="`primary` for the first reader.")
+    name: str = Field(description="Empty for a first reader who gave none.")
+    isPrimary: bool
+    createdAt: Optional[int] = Field(None, description="In milliseconds since 1970; null for the first reader.")
+    library: Optional[ReaderLibrary] = Field(None, description="Null when the server keeps no library.")
+    pairing: ReaderPairing
+
+
+class ReaderList(_Doc):
+    readers: list[ReaderInfo] = Field(description="The first reader first.")
+    warning: Optional[str] = Field(None, description="What is wrong with `RACCONTAMI_PUBLIC_URL`, for the person who runs the server.")
+
+
+class RemovedReader(_Doc):
+    removed: str = Field(description="The reader's id.")
+    dataDeleted: bool = Field(description="Whether their library, positions, notes and groups are deleted too.")
+
+
+class Stopping(_Doc):
+    stopping: bool
+
+
 # where an optional field is left out rather than null: in requests (the routes refuse null) and in the sync file
 NEVER_NULL = ("SyncMeta", "Narration", "PositionIn", "RemoveLanguage", "AddLanguage", "SyncFile", "Story", "StoryFiles", "FileSource",
               "NoteItem", "PutBookNotes", "BookGroupItem", "DesignVoice")
@@ -488,7 +534,8 @@ MODELS = [Error, Hello, Voice, LanguageVoices, VoicesResponse, DesignVoice, Voic
           StoredFile, StoryAudio, StoryFiles, Story, StoryWithPosition, Mark, Shelf, KeptStory, GoneStory, FileSource,
           NoteItem, DeletedNoteItem, NotesSummary, NotesList, BookNotes, PutBookNotes, DeletedNotes,
           BookGroupItem, DeletedGroupItem, BookGroups, PutBookGroups,
-          Book, Books, GpuShare, PowerOff, PowerOffState, RemoveLanguage, AddLanguage, Message, Deleted]
+          Book, Books, GpuShare, PowerOff, PowerOffState, RemoveLanguage, AddLanguage, Message, Deleted,
+          ReaderName, ReaderPairing, ReaderLibrary, ReaderInfo, ReaderList, RemovedReader, Stopping]
 
 
 def body(model: type[BaseModel], media: str = "application/json", required: bool = True) -> dict:
@@ -512,9 +559,10 @@ def _ref(model: type[BaseModel]) -> dict:
     return {"$ref": f"#/components/schemas/{model.__name__}"}
 
 
-def finish(spec: dict, open_paths: tuple[str, ...]) -> dict:
+def finish(spec: dict, open_paths: tuple[str, ...], admin: set[tuple[str, str]] = frozenset()) -> dict:
     """The spec FastAPI makes, with the models above, the token as a bearer scheme instead of a header
-    parameter of every route, and the gate's answers. Changes [spec] and returns it."""
+    parameter of every route, and the gate's answers. [admin]: the routes (method, path) for the first reader
+    only. Changes [spec] and returns it."""
     schemas = spec.setdefault("components", {}).setdefault("schemas", {})
     for model in MODELS:
         found = model.model_json_schema(ref_template="#/components/schemas/{model}", by_alias=True)
@@ -534,7 +582,7 @@ def finish(spec: dict, open_paths: tuple[str, ...]) -> dict:
         "description": "The server's token: shown in its window and in its Connect the phone window."}}
     spec["security"] = [{"token": []}]
     for path, methods in spec["paths"].items():
-        for op in methods.values():
+        for method, op in methods.items():
             op["parameters"] = [p for p in op.get("parameters", []) if not (p["in"] == "header" and p["name"] == "authorization")]
             if not op["parameters"]:
                 del op["parameters"]
@@ -546,6 +594,9 @@ def finish(spec: dict, open_paths: tuple[str, ...]) -> dict:
                 op["security"] = []
             else:
                 responses["401"] = {"description": "The token is missing or wrong (`bad token`).",
+                                    "content": {"application/json": {"schema": _ref(Error)}}}
+            if (method, path) in admin:
+                responses["403"] = {"description": "The token is another reader's: this is for the server's first reader.",
                                     "content": {"application/json": {"schema": _ref(Error)}}}
             if "requestBody" in op:
                 responses["413"] = {"description": "The request is too large (`too large`): 4 GB for an audiobook, 16 MB for a book's notes, "
@@ -566,7 +617,9 @@ def install(app, open_paths: tuple[str, ...]) -> None:
         if app.openapi_schema is None:
             spec = get_openapi(title=app.title, version=app.version, description=DESCRIPTION, routes=app.routes, tags=TAGS,
                                servers=SERVERS)
-            app.openapi_schema = finish(spec, open_paths)
+            admin = {(method.lower(), route.path) for route in app.routes if hasattr(route, "dependant")
+                     for method in route.methods if any(d.call.__name__ == "admin_auth" for d in route.dependant.dependencies)}
+            app.openapi_schema = finish(spec, open_paths, admin)
         return app.openapi_schema
 
     app.openapi = openapi

@@ -15,47 +15,11 @@ import sys
 import threading
 import webbrowser
 
+from .address import languages_url, own_port, own_url
 from .version import REPORT
 
 OFF = ("0", "off", "no", "false")
 COLOURS = {"working": (29, 79, 191), "hold": (138, 109, 20), "idle": (107, 116, 132)}
-
-
-def own_port(argv=None, env=None) -> int:
-    """The port this server listens on: asked of what started it, since the app itself is not told."""
-    argv, env = sys.argv if argv is None else argv, os.environ if env is None else env
-    for i, arg in enumerate(argv):
-        if arg == "--port" and i + 1 < len(argv) and argv[i + 1].isdigit():
-            return int(argv[i + 1])
-        if arg.startswith("--port=") and arg[7:].isdigit():
-            return int(arg[7:])
-    value = env.get("RACCONTAMI_PORT", "")
-    return int(value) if value.isdigit() else 8765
-
-
-def own_url(argv=None, env=None) -> str:
-    """This server's page on this computer: https when serve.py started it with the encrypted link."""
-    env = os.environ if env is None else env
-    scheme = "https" if env.get("RACCONTAMI_TLS_CODE") else "http"
-    return f"{scheme}://localhost:{own_port(argv, env)}/"
-
-
-def languages_url(page: str) -> str:
-    """The part of the server's page where languages are added and removed (page.html opens it by this name)."""
-    return page + "#languages"
-
-
-def lan_address() -> str | None:
-    """This computer's address on the network it reaches others through: what a phone on the same
-    Wi-Fi types. Nothing is sent: the system is only asked which address it would use."""
-    import socket
-
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("192.0.2.1", 9))  # an address reserved for examples (RFC 5737)
-            return s.getsockname()[0]
-    except OSError:
-        return None
 
 
 def _show_connect(rows, server: str, log, pair: str | None = None) -> None:
