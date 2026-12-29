@@ -20,7 +20,7 @@ your app. One that takes only the old tag refuses every new sync file.
 
 There is no version handshake. To use a newer feature, check for the field that brings it, such as `voices`
 in `/v1/health`, not for `version`. For features without a field of their own (`libraryCode`, `syncSilent`,
-`notes`, `groups`, `libraryPictures`, `voiceChoice`), check `capabilities` in `/v1/health`.
+`notes`, `groups`, `libraryPictures`, `voiceChoice`, `multiUser`), check `capabilities` in `/v1/health`.
 
 ## The spec
 

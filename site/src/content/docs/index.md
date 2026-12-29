@@ -33,7 +33,8 @@ app can scan it too, so the reader types nothing. Typing the three values still 
 ## Start
 
 1. [Get a server](https://github.com/alessandrobelli/luccica-server#install): it needs an NVIDIA
-   graphics card of 8 GB or more.
+   graphics card of 8 GB or more. One [without a card](https://github.com/alessandrobelli/luccica-server#without-a-graphics-card)
+   syncs slowly and does not narrate.
 2. Run [A first narration](/luccica-server/guides/first-narration/), a Python script that goes from
    connecting to the finished audio.
 3. Look up routes in the [API reference](/luccica-server/reference/). A running server also serves its

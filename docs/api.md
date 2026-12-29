@@ -5,7 +5,8 @@ app versions expect. Writing your own
 app? Use the [documentation site](https://alessandrobelli.github.io/luccica-server/); its reference is made
 from `docs/openapi.json` (`tools/export_openapi.py`).
 
-Every request except `/v1/hello` needs `Authorization: Bearer <token>`. JSON in and out unless noted.
+Every request except `/v1/hello` needs `Authorization: Bearer <token>`. JSON in and out unless noted. Whose token it is
+decides whose library, positions, notes, groups and jobs a request is about: see [Readers](#readers).
 
 ## Transport
 
@@ -14,12 +15,21 @@ pins the SHA-256 of the certificate (DER) after the reader compares its code: th
 number of 20 digits, in groups of four (`0458 4939 0331 2265 6608`; `tls.digit_code`). `RACCONTAMI_TLS=0` gives
 plain HTTP on the same port. An app from before the encrypted link cannot reach a server that uses it.
 
+No public authority vouches for this certificate, so a browser that opens the server's page shows a warning; the
+README's [The certificate warning](../README.md#the-certificate-warning) says how to check it. A client that pins needs
+no authority, and nothing installed on the phone: the pin says which one certificate is right.
+
+**Behind an HTTPS proxy** (Caddy, Tailscale Serve) the server runs with `RACCONTAMI_TLS=0` and
+`RACCONTAMI_PUBLIC_URL=https://books.example.com`. The proxy's certificate is one the phone's system trusts: the client
+checks it as any website's, with no pin and no code to compare, and there is no [pairing code](#pairing-code).
+
 There is no version handshake: the app does not send its version or act on the server's, and ignores fields it
 does not know.
 
 Errors are `{"detail": "<text>"}`. The app shows:
 
-- `401` as "The server refused the token", any other status as "Server error <status>: <detail>";
+- `401` as "The server refused the token", any other status as "Server error <status>: <detail>" (so also `403`, for what
+  only the [first reader](#readers) may do: of what the app uses, putting a job on hold and continuing it);
 - for file downloads (`/audio`, `/v1/models/…`), its own text with the status;
 - nothing for a `404` from `GET /v1/positions/…`.
 
@@ -41,13 +51,15 @@ luccica://pair?v=1&a=<address>&t=<token>&p=<pin>
 | Key | Value |
 |---|---|
 | `v` | Version of this format, `1`. An app that meets a higher one asks to be updated. |
-| `a` | The server's address on the home network: `https://` or `http://`, host, optional port; no path. |
-| `t` | The token, 1 to 128 printable ASCII characters. |
+| `a` | The server's address: `https://` or `http://`, host, optional port; no path. `RACCONTAMI_PUBLIC_URL` when it is set, else the one on the home network. |
+| `t` | The token of the reader who connects, 1 to 128 printable ASCII characters. |
 | `p` | The SHA-256 of the certificate (DER), 64 hex digits, lower case: the pin. Present with `https://` only. |
 
 Values are percent-encoded (`%20` for a space, `%26` for `&`); keys come in this order, each once. With
 `RACCONTAMI_TLS=0` the address is `http://` and there is no `p`. The server shows no code when it does not know its
-address on the network or, with the encrypted link, its pin. The prefix is not an `http` address, so a phone's own
+address on the network or, with the encrypted link, its pin; also behind an HTTPS proxy, where the address is `https://`
+and the server has no pin of its own: the reader types the address and the token. The format is the same for every
+[reader](#readers): the token is all that says who it is. The prefix is not an `http` address, so a phone's own
 camera app does not open the token in a browser.
 
 The app treats the scanned text as untrusted: anything that is not exactly this format is refused, and the token
@@ -70,7 +82,7 @@ under the code.
 `GET /v1/hello` (no token) → `{"app": "raccontami", "name", "version"}`. The app's "Search local network" uses it.
 `app` keeps the old name for good: every app version searches for it.
 
-`GET /v1/health` → `{"ok", "version", "name", "capabilities": ["libraryCode", "syncSilent", "notes", "groups", "libraryPictures", "voiceChoice"], "gpu", "queue", "languages": ["en","it"], "narration": {"it": "<voice label>", ...}, "voices": {"it": [<voice>, ...], ...}, "library": {"version": 1, "stories", "bytes", "freeBytes", "maxFileBytes"}, "freeBytes", "gpuShare", "powerOff" (Windows only: {"pending"}), "latestUrl", "updatesBySelf", "reportUrl"}`.
+`GET /v1/health` → `{"ok", "version", "name", "capabilities": ["libraryCode", "syncSilent", "notes", "groups", "libraryPictures", "voiceChoice", "multiUser"], "reader"?, "gpu", "queue", "languages": ["en","it"], "narration": {"it": "<voice label>", ...}, "voices": {"it": [<voice>, ...], ...}, "library": {"version": 1, "stories", "bytes", "freeBytes", "maxFileBytes"}, "freeBytes", "gpuShare", "powerOff" (Windows and the first reader only: {"pending"}), "latestUrl", "updatesBySelf", "reportUrl"}`.
 The app's "Test and save" shows `name`, `gpu` and `queue`.
 
 - `capabilities`: what the server can do that no other field shows. Ignore names you do not know. Absent: an older
@@ -85,9 +97,12 @@ The app's "Test and save" shows `name`, `gpu` and `queue`.
     `pictures` is `400`.
   - `voiceChoice`: a voice has all the fields under Voices, a narration takes `voice`, and the `/v1/voices` routes are
     there. Without it a voice is `{"id", "label", "gender"}`, `voice` is ignored, and the routes are `404`.
+  - `multiUser`: the server can have several [readers](#readers). Without it there is one token, and `/v1/readers` is `404`.
+- `reader`: the name of the reader whose token it is, always a text. Absent when it is the first reader and has no name.
 - `languages`: those the server syncs: `RACCONTAMI_LANGUAGES` (English and Italian when not set) plus any
   `RACCONTAMI_ALIGN_MODEL_<XX>`.
-- `narration`: the voice of each language whose voice model is installed.
+- `narration`: the voice of each language whose voice model is installed. `{}`, and `voices` too, on a server that does not
+  narrate (`RACCONTAMI_SKIP_NARRATION=1`, or without the voices installed). `gpu` is null without a graphics card.
 - `voices`: the voices a text or a narrator can be given, per language (see Voices). The default is **last** here, while
   `/v1/voices` has it first: go by `default`, not by the order. Apps up to 0.9.3 give the first narrator the default
   without naming it and the second one the first voice of this list, so with the default first both would sound the
@@ -102,7 +117,8 @@ send stories in a language other than English and Italian: they sync them on the
 
 ## Jobs (sync and narration)
 
-A job's id is a hash of its inputs: sending the same thing twice returns the existing job.
+A job's id is a hash of its inputs: sending the same thing twice returns the existing job, also when two
+[readers](#readers) send it: the work is done once.
 
 `GET /v1/jobs/{id}` →
 ```json
@@ -122,7 +138,8 @@ A job's id is a hash of its inputs: sending the same thing twice returns the exi
 `GET /v1/jobs/{id}/result[?part=N]` → the [sync file](#sync-file), or the part's.
 
 `DELETE /v1/jobs/{id}` → stops a narration and deletes its files; also deletes a sync that is not running. A
-running sync is `409`: it ends by itself.
+running sync is `409`: it ends by itself. A job another reader has sent too stays for them; the first reader deletes it for
+everybody with `?everyone=1`, as the server's page does (`403` for the others).
 
 ### Sync an audiobook
 
@@ -449,6 +466,52 @@ of the groups that hold it the one changed last keeps it (then the one created l
 left with fewer than two books is removed, without a mark. The server never removes a book id because its library
 does not have that story.
 
+## Readers
+
+Several people can use one server, each with a token of their own (servers with `multiUser`). To an app nothing changes: it
+sends its token, and the answers are about that reader. No route takes a reader's id except those below.
+
+| | First reader | Other readers |
+|---|---|---|
+| Token | `token.txt` or `RACCONTAMI_TOKEN`, as always | their own, in `<data>/users.json` |
+| Library, positions, notes, groups | where they always were | their own, in `<data>/users/<id>/` |
+| Jobs | everybody's | those they sent; another one is `404`, as if it did not exist |
+| `GET /v1/books` | their library and everybody's jobs | their library and the jobs they sent |
+| Voices, languages, models, queue | shared | shared |
+| Managing the server | yes | `403` |
+
+`403` is for: `/v1/readers`, `POST /v1/languages/{code}/add` and `/remove`, `/v1/gpu-share`, `/v1/hold`, `/v1/continue`,
+`/v1/jobs/{id}/hold`, `/continue` and `/power-off`, `/v1/power-off/cancel` and `/v1/server/stop`. An app that offers a
+pause shows the `detail` to the other readers: they can still delete a job they sent.
+
+For the first reader:
+
+- `GET /v1/readers` → `{"readers": [<reader>, ...], "warning"}`, the first reader first. `warning` says what is wrong with
+  `RACCONTAMI_PUBLIC_URL`, or is null.
+- `POST /v1/readers` with `{"name": "Anna"}` → the new reader, with a new token. The name is trimmed and cut at 60
+  characters. `400`: no name. `409`: the name is taken, or there are 100 readers already.
+- `PUT /v1/readers/{id}` with `{"name"}` → the reader. `primary` is the first reader, whose name may also be empty.
+- `POST /v1/readers/{id}/rotate` → the reader with a new token; the old one stops working at once. `400` for `primary`:
+  that token is the server's own (`token.txt`).
+- `DELETE /v1/readers/{id}` → `{"removed": "<id>", "dataDeleted"}`. The token stops working at once. The files stay unless
+  `?deleteData=1` is given, and the jobs they sent stay either way. `400` for `primary`.
+
+`404` when there is no such reader. A reader:
+
+```json
+{"id": "anna", "name": "Anna", "isPrimary": false, "createdAt": 1795600000000,
+ "library": {"stories": 12, "bytes": 5120000000},
+ "pairing": {"url": "https://192.168.1.20:8765", "token": "...", "code": "0458 4939 0331 2265 6608",
+             "text": "luccica://pair?v=1&a=...", "qr": ["000...", "0111..."]}}
+```
+
+`pairing` is what that reader's app needs. `code` is null when the server does not encrypt by itself; `text` and `qr` when
+there can be no [pairing code](#pairing-code); `url` when the server does not know its address. `qr` is one text per row,
+`1` for a dark square, the margin included. `library` is null when the server keeps none.
+
+The same without the server running: `python -m raccontami_sync.readers`, with `list`, `add`, `rename`, `pair`, `rotate` and
+`remove` (README, [Several readers](../README.md#several-readers)). A running server sees the change at once.
+
 ## Phone models
 
 `GET /v1/models` → file names; `GET /v1/models/{name}` → the file (`<model>.int8.onnx`, `<model>.vocab.json`, made
@@ -460,7 +523,7 @@ SHA-256 against the published one either way.
 The app does not need these.
 
 `GET /` → the page (no token: it asks for the token itself). It lists the books with notes (`GET /v1/notes`) and
-deletes them (`DELETE /v1/notes/<key>`).
+deletes them (`DELETE /v1/notes/<key>`). For the first reader it also manages the [readers](#readers).
 
 `GET /v1/jobs` → every job, with the raw `error`, plus `about` (what it is, in words), `holding` (a hold was asked
 for and the voice is stopping), `powerOff` and `powerOffOnFail` (see `power-off` below), `can`: `{"hold": bool, "continue": bool, "delete": bool}`, and `details`: `title`,
@@ -473,6 +536,11 @@ first. A book is `{"title", "lang", "kind", "device", "stories", "jobs", "bytes"
 `narration` or `text`; `title`, `lang` and `device` may be null; `stories` and `jobs` are the ids to delete to free it
 (`DELETE /v1/library/<id>` and `DELETE /v1/jobs/<id>`). Folders that share their audio are one book, and what they share
 is counted once. `at` is when it was last changed, in seconds since 1970.
+
+The routes below are `403` for all but the first reader, except `GET /v1/languages`.
+
+`POST /v1/server/stop` → `{"stopping": true}`: ends the server within seconds, as its icon does, and keeps unfinished work. A
+service or a container set to start again by itself comes back.
 
 `POST /v1/jobs/{id}/hold` → stops a waiting job or a running narration and keeps what it made. A running sync is
 `409`. The answer may still say `running` for a few seconds.
