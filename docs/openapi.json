@@ -1468,7 +1468,7 @@
           "Jobs"
         ],
         "summary": "Continue a job",
-        "description": "Puts a job that is on hold, or a narration that stopped with finished pieces, back in line. The readers who are not\nthe first one can continue what they put on hold themselves.",
+        "description": "Puts a job that is on hold, or a narration that stopped with finished pieces, back in line. Extra readers can\ncontinue what they put on hold themselves, and jobs held by no one (such as an automatic start-up hold).",
         "operationId": "continue_job",
         "parameters": [
           {
@@ -1493,7 +1493,7 @@
             }
           },
           "403": {
-            "description": "The first reader, or the server, put it on hold: only the first reader continues it",
+            "description": "The first reader put it on hold: only the first reader continues it",
             "content": {
               "application/json": {
                 "schema": {

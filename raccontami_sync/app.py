@@ -192,7 +192,7 @@ class JobState:
         self.kind = kind
         self.cancelled = False
         self.hold = False  # asked to stop and keep everything (the server's page): see hold_job
-        self.held_by: str | None = None  # the extra reader who put it on hold (Reader.mark); None: the first reader, or the server
+        self.held_by: str | None = None  # who put it on hold (Reader.mark: PRIMARY or extra); None: held by no one (server start-up)
         self.halting = False  # its voice was told to stop because of a hold: see _narration_worker
         self.facts: dict | None = None  # what the job is, for the server's page (unfinished.facts), worked out once
         self.labels: dict[str, dict] = {}  # and what each reader calls it (unfinished.labels), read with them
@@ -309,7 +309,7 @@ def _sent(j: JobState, reader: Reader | None) -> None:
             j.senders = [*j.senders, mark]
         if j.senders != senders(j.dir):
             write_senders(j.dir, j.senders)
-        if j.held_by and j.held_by != mark:
+        if j.held_by and j.held_by != PRIMARY and j.held_by != mark:
             put_back(j)
 
 
@@ -330,7 +330,7 @@ def _others_want(j: JobState, reader: Reader | None) -> bool:
         if others and j.senders != others:
             j.senders = others
             write_senders(j.dir, others)
-        if others and (reader is None or reader.is_primary) and not j.held_by and (j.hold or j.state == unfinished.HELD):
+        if others and (reader is None or reader.is_primary) and j.held_by == PRIMARY and (j.hold or j.state == unfinished.HELD):
             put_back(j)
         return bool(others)
 
@@ -354,8 +354,9 @@ def _why_not_hold(j: JobState, reader: Reader | None) -> str | None:
 
 
 def _why_not_continue(j: JobState, reader: Reader | None) -> str | None:
-    """Why [reader] may not continue the job, or None: a hold of the first reader, or of the server, is not theirs to end."""
-    if reader is None or reader.is_primary or j.held_by or not (j.hold or j.state == unfinished.HELD):
+    """Why [reader] may not continue the job, or None: only an explicit hold of the first reader is theirs alone to end.
+    A hold by no one (such as a server start-up hold) can be continued by whichever sender taps continue first."""
+    if reader is None or reader.is_primary or j.held_by != PRIMARY or not (j.hold or j.state == unfinished.HELD):
         return None
     return "The first reader of this server put this on hold: only they can continue it."
 
@@ -400,9 +401,11 @@ def _load_existing():
     # unfinished work: with somebody at the keyboard, asked about one by one (see unfinished.py)
     found = [(d, s) for d, s in loaded if unfinished.is_unfinished(d, s)]
     asked = {}
+    asked_by_owner = False
     # a hidden console still looks like a keyboard: a question there would wait where nobody can see it
     if found and not HIDDEN and unfinished.interactive():
         asked = unfinished.choose(found, seconds=unfinished.wait_seconds())
+        asked_by_owner = True
     elif HIDDEN and tray.why_not() is None:
         # started without a window: there is nowhere to ask, and taking the GPU unasked at login is
         # the opposite of asking. What was waiting or running is kept on hold, and the icon says so.
@@ -434,6 +437,7 @@ def _load_existing():
             j.save()
             (narrations if j.kind == "narrate" else work).put(j.id)
         elif choice == unfinished.HOLD:
+            j.held_by = PRIMARY if asked_by_owner else None
             j.state, j.stage, j.error = unfinished.HELD, unfinished.HELD, None
             j.save()
         jobs[j.id] = j
@@ -1518,11 +1522,12 @@ SYNC_CANNOT_HOLD = ("a sync that is running cannot be put on hold: it has no pla
                     "It ends by itself, usually within minutes")
 
 
-def put_on_hold(j: JobState, by: str | None = None) -> str | None:
+def put_on_hold(j: JobState, by: str | None = PRIMARY) -> str | None:
     """Stops working on a job and keeps everything it has made; returns why not, or None.
     A narration that is running stops within seconds (it still says "running" until it has); a job
-    that waits is taken out of the line. Used by the server's page and by its icon. [by]: the extra reader
-    who asks (Reader.mark). The first reader's hold (None) replaces an extra reader's, never the other way round."""
+    that waits is taken out of the line. Used by the server's page and by its icon. [by]: who asks
+    (Reader.mark, PRIMARY for the first reader; None for a hold by no one). The first reader's hold
+    replaces an extra reader's or a no-one hold, never the other way round."""
     if j.state == "queued":
         j.held_by = by
         j.state, j.stage = unfinished.HELD, unfinished.HELD
@@ -1530,7 +1535,7 @@ def put_on_hold(j: JobState, by: str | None = None) -> str | None:
         log(f"{j.label()}: put on hold while it waited")
         _check_power_off()  # cancels its own choice, or it was the last one waited for
     elif j.state == "running" and j.kind == "narrate":
-        if not j.hold or by is None:
+        if not j.hold or by == PRIMARY:
             j.held_by = by
         j.hold = True
         if j.power_off:  # cancelled at once, not when the voice has stopped
@@ -1539,8 +1544,8 @@ def put_on_hold(j: JobState, by: str | None = None) -> str | None:
         return SYNC_CANNOT_HOLD
     elif j.state != unfinished.HELD:
         return f"this job is {j.state}: there is nothing to put on hold"
-    elif by is None and j.held_by:
-        j.held_by = None
+    elif by == PRIMARY and j.held_by != PRIMARY:
+        j.held_by = PRIMARY
         j.save()
     return None
 
@@ -1684,18 +1689,18 @@ def hold_job(job_id: str, reader: Asking = None):
     if j is None:
         raise HTTPException(status_code=404, detail="unknown job")
     with _sending:  # nobody else sends the same book between the question and the hold
-        refusal = _why_not_hold(j, reader) or put_on_hold(j, reader.mark if reader and not reader.is_primary else None)
+        refusal = _why_not_hold(j, reader) or put_on_hold(j, reader.mark if reader else PRIMARY)
     if refusal:
         raise HTTPException(status_code=409, detail=refusal)
     return j.view()
 
 
 @app.post("/v1/jobs/{job_id}/continue", dependencies=[Depends(auth)], tags=["Jobs"], summary="Continue a job",
-          responses=apidoc.answers(apidoc.Job, {403: "The first reader, or the server, put it on hold: only the first reader continues it",
+          responses=apidoc.answers(apidoc.Job, {403: "The first reader put it on hold: only the first reader continues it",
                                                 404: "Unknown job, or another reader's", 409: "There is nothing to continue"}))
 def continue_job(job_id: str, reader: Asking = None):
-    """Puts a job that is on hold, or a narration that stopped with finished pieces, back in line. The readers who are not
-    the first one can continue what they put on hold themselves."""
+    """Puts a job that is on hold, or a narration that stopped with finished pieces, back in line. Extra readers can
+    continue what they put on hold themselves, and jobs held by no one (such as an automatic start-up hold)."""
     j = _job_of(job_id, reader)
     if j is None:
         raise HTTPException(status_code=404, detail="unknown job")

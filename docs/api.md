@@ -155,8 +155,9 @@ these limits:
 
 - hold is `409` while another reader waits for the same book, or when the first reader chose to turn the computer off after
   it. `detail` says so;
-- continue is `403` when the first reader, or the server at its start, put the job on hold. A hold of the first reader
-  replaces one of theirs;
+- continue is `403` only when the first reader explicitly put the job on hold (`heldBy: "primary"`). A job held by no
+  one (such as an automatic server start-up hold or a status file without `heldBy`) can be continued by whichever reader
+  who sent it calls continue first. A hold of the first reader replaces an extra reader's or a no-one hold;
 - a hold ends when another reader sends the same book, which must not wait for somebody else's pause.
 
 `can` in [`GET /v1/jobs`](#the-servers-own-page) says which of the two would work now for who asks.
@@ -217,7 +218,9 @@ grow (the beginning of the book up to `partial.toToken`); their timings match th
 
 ## Voices
 
-A server has these routes when `capabilities` holds `voiceChoice`. A voice is a short clip that VoxCPM2 copies, in any
+A server has these routes when `capabilities` holds `voiceChoice`. Voices are shared across every reader and are not
+restricted to the first reader for now: any authenticated reader can design voices, change a language's default voice,
+or delete a designed voice that no unfinished narration uses. A voice is a short clip that VoxCPM2 copies, in any
 language it speaks; a language read by Qwen3-TTS has one voice and nothing to choose.
 
 ```json
@@ -498,9 +501,9 @@ sends its token, and the answers are about that reader. No route takes a reader'
 | Library, positions, notes, groups | where they always were | their own, in `<data>/users/<id>/` |
 | Jobs | everybody's | those they sent; another one is `404`, as if it did not exist |
 | Name and device of a job two have sent | their own, else those of who sent it first | their own, never another reader's |
-| [Hold and continue](#hold-and-continue) | every job | those only they sent, and only their own holds |
+| [Hold and continue](#hold-and-continue) | every job | those only they sent; their own holds and holds by no one |
 | `GET /v1/books` | their library and everybody's jobs | their library and the jobs they sent |
-| Voices, languages, models, queue | shared | shared |
+| Voices, languages, models, queue | shared (not restricted to the first reader for now) | shared (can design, set default, delete unused) |
 | Managing the server | yes | `403` |
 
 `403` is for: `/v1/readers`, `POST /v1/languages/{code}/add` and `/remove`, `/v1/gpu-share`, `/v1/hold`, `/v1/continue`,

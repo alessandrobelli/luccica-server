@@ -210,7 +210,26 @@ for name, choice in (("left", None), ("go_on", "continue"), ("held", "hold")):
     server.jobs.clear()
     server._load_existing()
     j = server.jobs[j.id]
-    out["start_" + name] = [j.state, j.held_by == marks["anna"], on_disk(j) == marks["anna"]]
+    out["start_" + name] = [j.state, j.held_by == marks["anna"], on_disk(j) == marks["anna"], j.held_by, go_on(anna, j)[0] if name == "held" else None]
+
+# automatic hidden tray start-up hold: held by no one, so the first sender who taps continue resumes it
+server.narrations = queue.Queue()
+server.jobs.clear()
+j_auto = job(by=(me, anna))
+server.HIDDEN, server.tray.why_not = True, lambda: None
+server.jobs.clear()
+server._load_existing()
+j_auto = server.jobs[j_auto.id]
+out["auto_start_hold"] = [j_auto.state, j_auto.held_by, on_disk(j_auto), can(anna, j_auto), can(me, j_auto), go_on(anna, j_auto)[0], j_auto.state]
+
+# legacy held status file without heldBy: resumable by Anna; owner taking it over makes it primary-only
+server.HIDDEN, server.unfinished.interactive = False, lambda: False
+server.jobs.clear()
+j_legacy = job("held")
+out["legacy_held"] = [j_legacy.held_by, can(anna, j_legacy), go_on(anna, j_legacy)[0], j_legacy.state]
+server.jobs.clear()
+j_take = job("held")
+out["first_takes_over_none"] = [hold(me, j_take)[0], on_disk(j_take), can(anna, j_take), go_on(anna, j_take)[0]]
 print("RESULT " + json.dumps(out))
 """
 
@@ -251,16 +270,16 @@ class HoldTest(unittest.TestCase):
 
     def test_only_the_first_reader_ends_their_own_hold(self):
         found = self.out["first_holds"]
-        self.assertEqual([None, [False, False], 403, "held", 200, "queued"], [*found[:2], found[2][0], *found[3:]])
+        self.assertEqual(["primary", [False, False], 403, "held", 200, "queued"], [*found[:2], found[2][0], *found[3:]])
 
     def test_the_first_readers_hold_stays_theirs_while_the_voice_stops(self):
-        self.assertEqual([200, None, 403, True], self.out["first_holds_running"])
+        self.assertEqual([200, "primary", 403, True], self.out["first_holds_running"])
 
     def test_the_first_reader_takes_a_pause_over(self):
-        self.assertEqual([[200, None, 403]] * 2, [self.out["first_takes_over"], self.out["first_takes_over_running"]])
+        self.assertEqual([[200, "primary", 403]] * 2, [self.out["first_takes_over"], self.out["first_takes_over_running"]])
 
     def test_so_does_holding_everything(self):
-        self.assertEqual([None, 403], self.out["hold_all_takes_over"])
+        self.assertEqual(["primary", 403], self.out["hold_all_takes_over"])
 
     def test_continuing_everything_ends_every_pause(self):
         self.assertEqual(["queued", None], self.out["continue_all"])
@@ -295,10 +314,20 @@ class HoldTest(unittest.TestCase):
         self.assertEqual(["queued", None, 200], self.out["first_left_held"])
 
     def test_who_paused_is_known_after_a_start_that_leaves_it(self):
-        self.assertEqual(["held", True, True], self.out["start_left"])
+        self.assertEqual(["held", True, True], self.out["start_left"][:3])
 
     def test_what_is_answered_at_the_start_is_the_first_readers(self):
-        self.assertEqual([["queued", False, False], ["held", False, False]], [self.out["start_go_on"], self.out["start_held"]])
+        self.assertEqual([["queued", False, False, None], ["held", False, False, "primary", 403]],
+                         [self.out["start_go_on"][:4], self.out["start_held"]])
+
+    def test_an_automatic_start_hold_can_be_resumed_by_whoever_sent_it_first(self):
+        self.assertEqual(["held", None, None, [False, True], [False, True], 200, "queued"], self.out["auto_start_hold"])
+
+    def test_a_legacy_held_job_with_no_owner_can_be_resumed_by_the_sender(self):
+        self.assertEqual([None, [False, True], 200, "queued"], self.out["legacy_held"])
+
+    def test_the_first_reader_can_take_over_a_no_one_hold(self):
+        self.assertEqual([200, "primary", [False, False], 403], self.out["first_takes_over_none"])
 
     def test_no_refusal_reads_as_an_unreachable_server(self):
         said = [self.out[k][n][1].lower() for k, n in (("shared", 1), ("power_off", 1), ("first_holds", 2))]

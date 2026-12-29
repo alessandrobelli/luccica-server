@@ -320,7 +320,11 @@ cd "$env:USERPROFILE\raccontami\raccontami-server"
   putting everything on hold, turning the PC off. The others see their own jobs and books, and can delete those.
 - **Everybody can pause** a book they sent and continue it, unless somebody else on the server sent the same book, or
   you have set the PC to turn off after it: then it goes on. A pause ends when somebody else sends the book. What you
-  put on hold, only you can continue; you can hold and continue everybody's work.
+  explicitly put on hold, only you can continue; you can hold and continue everybody's work. A book held by no one
+  (such as one held automatically on a hidden Windows start) can be continued from the phone by whichever reader who
+  sent it taps Resume first.
+- **Voices are shared** across every reader and are not restricted to the first reader for now: any reader can design
+  voices, change a language's default voice, or delete a designed voice that no unfinished narration uses.
 - **You can see their work.** The first reader's page lists the jobs of everybody, with their titles, and the
   files are on your computer. Separate tokens keep the shelves apart; they do not hide a reader's books from the
   person who runs the server.
