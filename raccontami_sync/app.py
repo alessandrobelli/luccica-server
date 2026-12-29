@@ -330,6 +330,8 @@ def _others_want(j: JobState, reader: Reader | None) -> bool:
         if others and j.senders != others:
             j.senders = others
             write_senders(j.dir, others)
+        if others and (reader is None or reader.is_primary) and not j.held_by and (j.hold or j.state == unfinished.HELD):
+            put_back(j)
         return bool(others)
 
 
@@ -526,10 +528,19 @@ def _narration_worker():
                     # which is what makes the next start ask about it. Nothing is marked as failed.
                     log(f"{j.label()}: stopped with the server, its finished pieces are kept")
                     return
-                if j.hold:  # stopped on purpose: every finished piece stays, nothing is marked as failed
-                    j.hold = False
-                    j.state, j.stage, j.error = unfinished.HELD, unfinished.HELD, None
-                    j.save()
+                went = None
+                with _sending:
+                    if j.hold:  # stopped on purpose: every finished piece stays, nothing is marked as failed
+                        j.hold = False
+                        j.state, j.stage, j.error = unfinished.HELD, unfinished.HELD, None
+                        j.save()
+                        went = "held"
+                    elif j.halting:  # continued while the voice was being stopped for the hold: back in line, not failed
+                        j.state, j.stage, j.error = "queued", "queued", None
+                        j.save()
+                        narrations.put(j.id)
+                        went = "queued"
+                if went == "held":
                     # the reason to put work on hold is often to leave the GPU to something else
                     busy = any(x.state == "running" for x in jobs.values())
                     freed = not busy and models.unload_now()
@@ -537,10 +548,7 @@ def _narration_worker():
                         + ("; models unloaded from the GPU" if freed else ""))
                     _check_power_off()
                     continue
-                if j.halting:  # continued while the voice was being stopped for the hold: back in line, not failed
-                    j.state, j.stage, j.error = "queued", "queued", None
-                    j.save()
-                    narrations.put(j.id)
+                if went == "queued":
                     log(f"{j.label()}: continued before it was on hold; queued")
                     continue
                 traceback.print_exc()

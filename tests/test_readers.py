@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unicodedata
 import unittest
 from pathlib import Path
@@ -180,6 +181,13 @@ class RightsTest(InAFolder):
         self.readers.rotate("anna")
         self.assertEqual(0o600, self.mode("users.json"))
 
+    def test_a_symlink_at_the_lock_file_is_refused(self):
+        self.data.mkdir(exist_ok=True)
+        outside = self.data.parent / "outside-target"
+        (self.data / r.LOCK).symlink_to(outside)
+        self.refused(503, self.readers.add, "Anna")
+        self.assertFalse(outside.exists())
+
 
 class NamesTest(InAFolder):
     def test_the_id_is_a_plain_folder_name(self):
@@ -224,6 +232,13 @@ class NamesTest(InAFolder):
     def test_both_readers_are_still_found_by_what_is_only_theirs(self):
         self.bob_who_was_anna()
         self.assertEqual(["anna", "anna-2"], [self.readers.find(who).id for who in ("Bob", "anna-2")])
+
+    def test_hand_edited_duplicate_names_are_refused_without_crashing(self):
+        self.readers.add("Anna")
+        data = read_json(self.readers.file)
+        data["readers"].append({"id": "anna-2", "name": "Anna", "token": "t" * 32, "createdAt": 2})
+        write_json(self.readers.file, data)
+        self.refused(409, self.readers.find, "Anna")
 
     def test_a_reader_can_be_renamed_to_their_own_name_written_otherwise(self):
         self.readers.add("Anna")
@@ -421,6 +436,21 @@ class FileTest(InAFolder):
         self.readers.all()
         self.assertFalse(self.data.exists())
 
+    def test_a_file_that_stays_unreadable_is_logged_once_until_it_is_read_again(self):
+        said = []
+        readers = self.open()
+        readers.log = said.append
+        token = readers.add("Anna").token
+        with self.unreadable(-1), mock.patch.object(r.time, "monotonic", side_effect=[10.0, 11.0, 13.5, 20.0]):
+            for _ in range(4):
+                self.who(token, readers)
+        self.assertEqual(1, len(said))
+        self.assertEqual("anna", self.who(token, readers))
+        with self.unreadable(-1), mock.patch.object(r.time, "monotonic", side_effect=[30.0, 34.0]):
+            self.who(token, readers)
+            self.who(token, readers)
+        self.assertEqual(2, len(said))
+
 
 # another program on the same data folder. It never goes through paths.py, which would find the real home folder
 _OTHER = """
@@ -521,6 +551,22 @@ class SeveralProgramsTest(InAFolder):
         self.data.mkdir()
         with r._one_program(self.data), mock.patch.object(r, "LOCK_TRIES", 2):
             self.refused(503, self.readers.add, "Anna")
+
+    def test_who_answers_while_another_program_holds_the_lock(self):
+        token = self.readers.add("Anna").token
+        failed = []
+        with r._one_program(self.data), mock.patch.object(r, "LOCK_TRIES", 40):
+            writer = threading.Thread(target=lambda: failed.append(self._try_add()))
+            writer.start()
+            time.sleep(0.1)
+            started = time.monotonic()
+            who = self.who(token)
+            elapsed = time.monotonic() - started
+        writer.join(5)
+        self.assertEqual(("anna", True, [None]), (who, elapsed < 0.5, failed))
+
+    def _try_add(self) -> None:
+        self.readers.add("Bruno")
 
 
 class SendersTest(InAFolder):

@@ -2,8 +2,9 @@ import ssl
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from raccontami_sync import serve
+from raccontami_sync import jsonfile, serve
 from raccontami_sync.tls import ensure_certificate, fingerprint
 
 try:
@@ -54,6 +55,14 @@ class CertificateTest(unittest.TestCase):
     def test_two_servers_have_different_certificates(self):
         with tempfile.TemporaryDirectory() as other:
             self.assertNotEqual(fingerprint(ensure_certificate(self.data)[0]), fingerprint(ensure_certificate(Path(other))[0]))
+
+    def test_certificate_and_key_are_handed_to_the_folders_owner_by_open_file(self):
+        calls = []
+        with mock.patch.object(jsonfile, "give_to_owner", side_effect=lambda file, fd=None: calls.append((file.name, isinstance(fd, int)))):
+            ensure_certificate(self.data)
+        self.assertEqual(2, len(calls))
+        self.assertTrue(all(is_int for _, is_int in calls), calls)
+        self.assertEqual({"tls-key.pem", "tls-cert.pem"}, {name.split(".", 1)[0] + "." + name.split(".")[1] for name, _ in calls})
 
 
 if __name__ == "__main__":

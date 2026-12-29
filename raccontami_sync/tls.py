@@ -14,8 +14,11 @@ from __future__ import annotations
 import datetime
 import hashlib
 import os
+import secrets
 import ssl
 from pathlib import Path
+
+from . import jsonfile
 
 CERT, KEY = "tls-cert.pem", "tls-key.pem"
 YEARS = 20
@@ -48,16 +51,27 @@ def ensure_certificate(data: Path) -> tuple[Path, Path]:
         .sign(private, hashes.SHA256())
     )
     data.mkdir(parents=True, exist_ok=True)
-    key_tmp, cert_tmp = key.with_name(key.name + ".tmp"), cert.with_name(cert.name + ".tmp")
-    key_tmp.write_bytes(private.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                              serialization.NoEncryption()))
+    tag = f"{os.getpid()}-{secrets.token_hex(4)}.tmp"
+    key_tmp, cert_tmp = key.with_name(f"{key.name}.{tag}"), cert.with_name(f"{cert.name}.{tag}")
+    binary = getattr(os, "O_BINARY", 0)
     try:
-        os.chmod(key_tmp, 0o600)  # the key is the server's identity; on Windows the data folder's own rights apply
-    except OSError:
-        pass
-    cert_tmp.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
-    os.replace(key_tmp, key)
-    os.replace(cert_tmp, cert)
+        key_bytes = private.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                          serialization.NoEncryption())
+        with os.fdopen(os.open(key_tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | binary, 0o600), "wb") as f:
+            jsonfile.give_to_owner(key_tmp, f.fileno())
+            f.write(key_bytes)
+        with os.fdopen(os.open(cert_tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | binary, 0o666), "wb") as f:
+            jsonfile.give_to_owner(cert_tmp, f.fileno())
+            f.write(certificate.public_bytes(serialization.Encoding.PEM))
+        os.replace(key_tmp, key)
+        os.replace(cert_tmp, cert)
+    except BaseException:
+        for tmp in (key_tmp, cert_tmp):
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
     return cert, key
 
 

@@ -134,6 +134,10 @@ out["alone_again"] = hold(anna, j)[0]
 j = job(by=(anna, bruno))
 me.delete("/v1/readers/bruno")
 out["the_other_was_removed"] = hold(anna, j)[0]
+j = job(by=(me, anna))
+hold(me, j)
+me.delete(f"/v1/jobs/{j.id}")
+out["first_left_held"] = [j.state, j.held_by, anna.post(f"/v1/jobs/{j.id}/continue").status_code]
 out["still_admin"] = [anna.post(p, json={"on": True}).status_code for p in ("/v1/hold", "/v1/continue", f"/v1/jobs/{j.id}/power-off")]
 
 # a hold taken back while the voice is being stopped for it: the narration goes on, it has not failed
@@ -161,8 +165,38 @@ while j.state not in ("done", "failed") and time.time() < end:
     time.sleep(0.02)
 out["taken_back"] = [j.state, len(runs), j.held_by]
 
-# a start
+# a continue that arrives right when the worker hits the except branch cannot leave the job held with held_by=None
 import queue
+server.narrations = queue.Queue()
+server.jobs.clear()
+j = job()
+runs = []
+entered, proceed = threading.Event(), threading.Event()
+
+
+def run_race(models, folder, data, progress, stop, on_release, note):
+    runs.append(1)
+    if len(runs) == 1:
+        server.put_on_hold(j, marks["anna"])
+        assert stop()
+        entered.set()
+        proceed.wait(5)
+        raise RuntimeError("The voice stopped with an error")
+    return types.SimpleNamespace(to_json=lambda: {}, stats={}, duration=1.0)
+
+
+server.narrate.run = run_race
+server.narrations.put(j.id)
+threading.Thread(target=server._narration_worker, daemon=True).start()
+entered.wait(5)
+proceed.set()
+res = anna.post(f"/v1/jobs/{j.id}/continue")
+end = time.time() + 20
+while j.state not in ("done", "failed", "held") and time.time() < end:
+    time.sleep(0.02)
+out["hold_race"] = [res.status_code, j.state, j.held_by]
+
+# a start
 server.narrations = queue.Queue()  # the worker above stays on the old one
 answers = {}
 server.HIDDEN, server.unfinished.interactive = False, lambda: True
@@ -251,6 +285,14 @@ class HoldTest(unittest.TestCase):
 
     def test_a_hold_taken_back_while_the_voice_stops_is_no_failure(self):
         self.assertEqual(["done", 2, None], self.out["taken_back"])
+
+    def test_a_continue_racing_the_workers_hold_does_not_strand_the_job(self):
+        code, state, held_by = self.out["hold_race"]
+        self.assertEqual(200, code)
+        self.assertFalse(state == "held" and held_by is None, self.out["hold_race"])
+
+    def test_when_the_first_reader_leaves_a_shared_held_job_it_goes_on(self):
+        self.assertEqual(["queued", None, 200], self.out["first_left_held"])
 
     def test_who_paused_is_known_after_a_start_that_leaves_it(self):
         self.assertEqual(["held", True, True], self.out["start_left"])

@@ -25,7 +25,7 @@ def write_text(path: Path, text: str, private: bool = False) -> None:
     try:
         with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600 if private else 0o666), "w", encoding="utf-8") as f:
             if private:
-                give_to_owner(tmp)
+                give_to_owner(tmp, f.fileno())
             f.write(text)
         os.replace(tmp, path)
     except BaseException:
@@ -36,13 +36,16 @@ def write_text(path: Path, text: str, private: bool = False) -> None:
         raise
 
 
-def give_to_owner(file: Path) -> None:
+def give_to_owner(file: Path, fd: int | None = None) -> None:
     """Made by root (sudo readers.sh), a file only its owner may read or write would be closed to the server, which
     runs as somebody else: it goes to whoever the folder belongs to. Nothing to do for anybody else, or on Windows."""
     if os.name != "nt" and os.geteuid() == 0:
         try:
             folder = file.parent.stat()
-            os.chown(file, folder.st_uid, folder.st_gid)
+            if fd is not None:
+                os.fchown(fd, folder.st_uid, folder.st_gid)
+            else:
+                os.chown(file, folder.st_uid, folder.st_gid)
         except OSError:
             pass  # a container whose root may not: the server runs as the same one there
 

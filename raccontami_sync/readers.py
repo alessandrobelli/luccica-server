@@ -150,10 +150,13 @@ def _one_program(data: Path):
     """Only one at a time, among all the programs that change the readers of [data]. Waits for the others, not for ever.
     The system lets go of the lock when a program ends, however it ends. Not to be taken twice by one thread."""
     file = data / LOCK
-    is_new = not file.exists()
-    with open(file, "a+b") as f:
-        if is_new:
-            give_to_owner(file)
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(file, flags, 0o600)
+    except OSError:
+        raise ReaderError(503, f"{LOCK} in the server's data folder cannot be opened safely. Check that it is a plain file.")
+    with os.fdopen(fd, "r+b") as f:
+        give_to_owner(file, f.fileno())
         for left in range(LOCK_TRIES, -1, -1):
             try:
                 _lock(f)
@@ -202,6 +205,8 @@ class Readers:
         self._seen = None
         self._name, self._extra = "", []
         self._damaged = False
+        self._unreadable_since: float | None = None
+        self._unreadable_logged = False
         self._stores: dict[str, Stores] = {}  # by Reader.mark
 
     # ---- who is who
@@ -237,10 +242,14 @@ class Readers:
         if not found:
             raise ReaderError(404, f"There is no reader {wanted!r}. The command list shows them.")
         if len(found) > 1:
-            by_id, by_name = found
-            raise ReaderError(409, f"{wanted!r} is the id of {by_id.name or 'the first reader'} and the name of the reader with "
-                                   f"the id {by_name.id}. Write {by_name.id} for the second"
-                                   + (f", and the name {by_id.name!r} for the first." if by_id.name else "."))
+            by_id = next((r for r in found if r.id == wanted), None)
+            others = [r for r in found if r is not by_id]
+            if by_id is not None and len(others) == 1:
+                by_name = others[0]
+                raise ReaderError(409, f"{wanted!r} is the id of {by_id.name or 'the first reader'} and the name of the reader with "
+                                       f"the id {by_name.id}. Write {by_name.id} for the second"
+                                       + (f", and the name {by_id.name!r} for the first." if by_id.name else "."))
+            raise ReaderError(409, f"{wanted!r} matches more than one reader ({', '.join(r.id for r in found)}). Write the id you want.")
         return found[0]
 
     # ---- changing them
@@ -249,16 +258,15 @@ class Readers:
     def _changing(self):
         """Around every change: nobody else, in this program or another, changes the readers meanwhile, and those known
         here are the ones in the file."""
-        with self._lock:
-            self.data.mkdir(parents=True, exist_ok=True)
-            with _one_program(self.data):
-                for left in range(TRIES, -1, -1):
-                    if self._refresh():
-                        break
-                    if not left:
-                        raise ReaderError(503, f"{FILE} in the server's data folder cannot be read now. Try again in a moment.")
-                    time.sleep(PAUSE)
-                yield
+        self.data.mkdir(parents=True, exist_ok=True)
+        with _one_program(self.data), self._lock:
+            for left in range(TRIES, -1, -1):
+                if self._refresh():
+                    break
+                if not left:
+                    raise ReaderError(503, f"{FILE} in the server's data folder cannot be read now. Try again in a moment.")
+                time.sleep(PAUSE)
+            yield
 
     def add(self, name) -> Reader:
         with self._changing():
@@ -355,12 +363,20 @@ class Readers:
             data = json.loads(self.file.read_text(encoding="utf-8"))
         except FileNotFoundError:
             self._seen, self._damaged = None, False
+            self._unreadable_since, self._unreadable_logged = None, False
             self._know("", [])
             return True
         except OSError:
+            now_mono = time.monotonic()
+            if self._unreadable_since is None:
+                self._unreadable_since = now_mono
+            elif not self._unreadable_logged and now_mono - self._unreadable_since >= 3.0:
+                self._unreadable_logged = True
+                self.log(f"{self.file} cannot be read: the readers stay as they were. Check its rights or what holds it open.")
             return False
         except ValueError:
             data = None
+        self._unreadable_since, self._unreadable_logged = None, False
         # one written a moment ago is read again at the next look: a second change in the same instant can have the same
         # time, the same size and even the number of the file it replaced
         self._seen = now if time.time_ns() - s.st_mtime_ns > SETTLED else ()
