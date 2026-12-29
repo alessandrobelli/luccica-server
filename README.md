@@ -325,6 +325,11 @@ cd "$env:USERPROFILE\raccontami\raccontami-server"
   sent it taps Resume first.
 - **Voices are shared** across every reader and are not restricted to the first reader for now: any reader can design
   voices, change a language's default voice, or delete a designed voice that no unfinished narration uses.
+- **One reader per device.** Each device has one local shelf, so separate readers are meant for separate devices.
+  Switching a device to another reader keeps the books, notes and shelf groups already on that device and shares them
+  with the new reader; the app asks to confirm before switching.
+- **Keeping a story on one device only** stops syncing its text, place and notes without removing the copy on the
+  server. If you share that story again later, note deletions made in the meantime are synced to the server too.
 - **You can see their work.** The first reader's page lists the jobs of everybody, with their titles, and the
   files are on your computer. Separate tokens keep the shelves apart; they do not hide a reader's books from the
   person who runs the server.
