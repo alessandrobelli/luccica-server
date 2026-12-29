@@ -364,6 +364,8 @@ def _connect(reader: Reader, data: Path, env, argv) -> tuple[list[tuple[str, str
     url = address.phone_url(argv, env)
     rows = connect_window.facts(url, reader.token, None, env.get("RACCONTAMI_TLS_CODE"), address.own_port(argv, env),
                                 public=address.public_url(env) is not None)
+    if fp := env.get("RACCONTAMI_TLS_PIN"):  # as browsers write it, to compare when one warns about the server's page
+        rows.append(("SHA-256", ":".join(fp[i:i + 2] for i in range(0, 64, 2)).upper(), "The certificate's fingerprint, as a browser shows it."))
     if wrong := address.warning(env):
         rows.append(("Warning", wrong, ""))
     return rows, address.pair(url, reader.token, env)

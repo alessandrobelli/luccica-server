@@ -73,6 +73,19 @@
               border-top: 1px solid var(--line); }
   .done-row div { min-width: 0; overflow-wrap: anywhere; }
   .done-row button { flex: none; }
+  /* the readers: what a phone needs, beside its QR code, which is dark on white in a dark page too */
+  .reader { border-top: 1px solid var(--line); padding: 12px 0; }
+  .reader > .row { justify-content: space-between; align-items: flex-start; }
+  .reader > .row > div:first-child { min-width: 0; overflow-wrap: anywhere; flex: 1 1 180px; }
+  .pair { display: flex; flex-wrap: wrap; gap: 14px 20px; margin-top: 6px; }
+  .pair svg { width: 220px; height: 220px; flex: none; border-radius: 10px; background: #fff; }
+  .pair .fields { flex: 1 1 260px; min-width: 0; }
+  .field { margin-bottom: 10px; }
+  .field code { font: 15px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; user-select: all; }
+  .field button { padding: 3px 12px; font-size: 14px; }
+  #readerForm { border-top: 1px solid var(--line); padding-top: 14px; }
+  #readerForm .row { flex-wrap: nowrap; }
+  #readerForm button { flex: none; }
   @media (prefers-reduced-motion: reduce) { .bar div { transition: none; } }
   .langs { margin-top: 28px; display: flex; flex-wrap: wrap; gap: 6px; }
   .langs button { border: 0; padding: 6px 10px; font-weight: 400; color: var(--muted); }
@@ -161,6 +174,18 @@
       </details>
     </div>
 
+    <h2 id="readersHead" tabindex="-1" data-t="readersHead" hidden>Readers</h2>
+    <div class="card" id="readersCard" hidden>
+      <p class="muted small" style="margin-bottom:12px" data-t="readersNote">Each person has a token of their own.</p>
+      <p class="hint" id="readersWarning" hidden></p>
+      <div id="readers"></div>
+      <form id="readerForm">
+        <label for="readerName" data-t="readerName">Name of a new reader</label>
+        <div class="row"><input id="readerName" type="text" maxlength="60" autocomplete="off" required>
+          <button class="primary" id="readerAdd" type="submit" data-t="langAdd">Add</button></div>
+      </form>
+    </div>
+
     <h2 data-t="thisServer">Server</h2>
     <div class="card">
       <dl class="facts" id="facts"></dl>
@@ -174,6 +199,10 @@
     </div>
   </section>
 
+  <details class="more" id="cert" style="margin-top:20px" hidden><summary data-t="certHead">Why does the browser warn about this page?</summary>
+    <p class="muted small" data-t="certNote">The server made its certificate itself.</p>
+    <p class="small" style="margin-top:8px"><a href="https://github.com/alessandrobelli/luccica-server#the-certificate-warning" target="_blank" rel="noopener noreferrer" data-t="certMore">More about it</a></p>
+  </details>
   <p class="langs" id="langs"></p>
 </main>
 
@@ -266,6 +295,19 @@ const TEXTS = {
     askNarrator: "{0} gets a narrator made on this computer: a few minutes on the graphics card. Describe how it should sound:",
     addingModel: "Adding {0}: downloading what it needs, a little over 1 GB…", addingNarrator: "Adding {0}: making its narrator, a few minutes on the graphics card…",
     added: "{0} is added. If the phone app does not show it yet, close the app and open it again.", removedLang: "{0} is removed; {1} freed.",
+    readersHead: "Readers",
+    readersNote: "Each person who uses this server can have a token of their own, with their own library, reading positions, notes and groups, which nobody else gets. You see the work of everybody on this page; they see only theirs.",
+    readerName: "Name of a new reader", readerFirst: "The first reader (you)", readerYou: "you", story1: "1 story in the library", storyN: "{0} stories in the library",
+    readerConnect: "Connect a phone", readerConnectNote: "In the app: Settings → Server. Scan the QR code, or type the address and the token. Whoever has them reads as this person: do not share a picture of them.",
+    readerNoQr: "This server has no QR code: type the address and the token in the app.", qrOf: "QR code for {0}",
+    fAddress: "Address", noAddress: "this computer's address on your network", fCode: "Code to compare in the app", copy: "Copy", copied: "Copied",
+    readerRename: "Rename", askReaderName: "The name to show for this reader:", readerRotate: "New token",
+    confirmRotate: "Give {0} a new token?\n\nThe old one stops working at once, and their phones have to connect again. Their library, positions, notes and groups stay.",
+    confirmRemoveReader: "Remove {0}?\n\nTheir token stops working at once. The stories on their phones stay there.",
+    confirmRemoveReaderData: "Also delete the library, reading positions, notes and groups of {0} from this computer? This cannot be undone. Cancel keeps them.",
+    certHead: "Why does the browser warn about this page?",
+    certNote: "The page is encrypted, with a certificate this server made for itself. No authority vouches for a computer at home, so the browser says it does not know it. On your own network you can go on: “Advanced”, then “Proceed”. To be sure it is this server, compare the certificate's SHA-256 in the browser with the one the command “python -m raccontami_sync.readers pair” shows on the server. The phone app does not need this: it remembers the certificate itself, once you have compared the 20-digit code.",
+    certMore: "More about it, and how to have an address without the warning",
   },
   it: {
     name: "Italiano", titleRest: " server",
@@ -343,6 +385,19 @@ const TEXTS = {
     askNarrator: "{0} riceve un narratore creato su questo computer: qualche minuto sulla scheda grafica. Descrivi come deve suonare:",
     addingModel: "Aggiunta di {0}: scarico quello che serve, poco più di 1 GB…", addingNarrator: "Aggiunta di {0}: creo il narratore, qualche minuto sulla scheda grafica…",
     added: "{0} è stata aggiunta. Se l'app sul telefono non la mostra ancora, chiudila e riaprila.", removedLang: "{0} è stata rimossa; liberati {1}.",
+    readersHead: "Lettori",
+    readersNote: "Ogni persona che usa questo server può avere un token suo, con la sua biblioteca, le sue posizioni di lettura, le sue note e i suoi gruppi, che nessun altro riceve. In questa pagina tu vedi i lavori di tutti; gli altri vedono solo i propri.",
+    readerName: "Nome di un nuovo lettore", readerFirst: "Il primo lettore (tu)", readerYou: "tu", story1: "1 storia nella biblioteca", storyN: "{0} storie nella biblioteca",
+    readerConnect: "Collega un telefono", readerConnectNote: "Nell'app: Impostazioni → Server. Inquadra il codice QR, oppure scrivi l'indirizzo e il token. Chi li ha legge come questa persona: non condividerne una foto.",
+    readerNoQr: "Questo server non ha un codice QR: scrivi l'indirizzo e il token nell'app.", qrOf: "Codice QR per {0}",
+    fAddress: "Indirizzo", noAddress: "l'indirizzo di questo computer nella tua rete", fCode: "Codice da confrontare nell'app", copy: "Copia", copied: "Copiato",
+    readerRename: "Rinomina", askReaderName: "Il nome da mostrare per questo lettore:", readerRotate: "Nuovo token",
+    confirmRotate: "Dare a {0} un nuovo token?\n\nQuello vecchio smette subito di funzionare e i suoi telefoni vanno collegati di nuovo. Biblioteca, posizioni, note e gruppi restano.",
+    confirmRemoveReader: "Rimuovere {0}?\n\nIl suo token smette subito di funzionare. Le storie sui suoi telefoni restano lì.",
+    confirmRemoveReaderData: "Eliminare da questo computer anche la biblioteca, le posizioni di lettura, le note e i gruppi di {0}? Non si può annullare. Annulla li conserva.",
+    certHead: "Perché il browser avvisa su questa pagina?",
+    certNote: "La pagina è cifrata, con un certificato che questo server si è fatto da solo. Nessuna autorità garantisce per un computer di casa, quindi il browser dice di non conoscerlo. Nella tua rete puoi andare avanti: «Avanzate», poi «Procedi». Per essere sicuro che sia questo server, confronta lo SHA-256 del certificato nel browser con quello che il comando «python -m raccontami_sync.readers pair» mostra sul server. All'app sul telefono non serve: ricorda lei il certificato, dopo che hai confrontato il codice di 20 cifre.",
+    certMore: "Altre informazioni, e come avere un indirizzo senza avviso",
   },
   tr: {
     name: "Türkçe", titleRest: " sunucusu",
@@ -420,6 +475,19 @@ const TEXTS = {
     askNarrator: "{0} için bu bilgisayarda bir anlatıcı yapılacak: ekran kartında birkaç dakika sürer. Sesin nasıl olması gerektiğini anlat:",
     addingModel: "{0} ekleniyor: gerekenler indiriliyor, 1 GB'tan biraz fazla…", addingNarrator: "{0} ekleniyor: anlatıcısı yapılıyor, ekran kartında birkaç dakika…",
     added: "{0} eklendi. Telefondaki uygulama onu henüz göstermiyorsa uygulamayı kapatıp yeniden aç.", removedLang: "{0} kaldırıldı; {1} yer açıldı.",
+    readersHead: "Okurlar",
+    readersNote: "Bu sunucuyu kullanan herkesin kendi anahtarı (token) olabilir; kitaplığı, okuma konumları, notları ve grupları yalnızca ona aittir. Bu sayfada sen herkesin işini görürsün, diğerleri yalnızca kendilerininkini.",
+    readerName: "Yeni okurun adı", readerFirst: "İlk okur (sen)", readerYou: "sen", story1: "kitaplıkta 1 hikâye", storyN: "kitaplıkta {0} hikâye",
+    readerConnect: "Telefon bağla", readerConnectNote: "Uygulamada: Ayarlar → Sunucu. QR kodunu tara ya da adresi ve token'ı yaz. Bunlara sahip olan bu kişi olarak okur: fotoğrafını paylaşma.",
+    readerNoQr: "Bu sunucunun QR kodu yok: adresi ve token'ı uygulamaya yaz.", qrOf: "{0} için QR kodu",
+    fAddress: "Adres", noAddress: "bu bilgisayarın ağındaki adresi", fCode: "Uygulamada karşılaştırılacak kod", copy: "Kopyala", copied: "Kopyalandı",
+    readerRename: "Yeniden adlandır", askReaderName: "Bu okur için gösterilecek ad:", readerRotate: "Yeni token",
+    confirmRotate: "{0} için yeni token oluşturulsun mu?\n\nEskisi hemen geçersiz olur ve telefonlarının yeniden bağlanması gerekir. Kitaplık, konumlar, notlar ve gruplar kalır.",
+    confirmRemoveReader: "{0} kaldırılsın mı?\n\nToken'ı hemen geçersiz olur. Telefonlarındaki hikâyeler orada kalır.",
+    confirmRemoveReaderData: "{0} adlı okurun kitaplığı, okuma konumları, notları ve grupları da bu bilgisayardan silinsin mi? Bu geri alınamaz. İptal dersen kalırlar.",
+    certHead: "Tarayıcı bu sayfa için neden uyarıyor?",
+    certNote: "Sayfa şifreli; sertifikasını bu sunucu kendisi oluşturdu. Evdeki bir bilgisayara hiçbir kurum kefil olmadığı için tarayıcı onu tanımadığını söyler. Kendi ağında devam edebilirsin: “Gelişmiş”, sonra “İlerle”. Bunun gerçekten bu sunucu olduğundan emin olmak için tarayıcıdaki sertifikanın SHA-256 değerini, sunucuda “python -m raccontami_sync.readers pair” komutunun gösterdiğiyle karşılaştır. Telefondaki uygulamaya bu gerekmez: 20 haneli kodu karşılaştırdıktan sonra sertifikayı kendisi hatırlar.",
+    certMore: "Daha fazla bilgi ve uyarısız bir adres için",
   },
 };
 
@@ -529,6 +597,10 @@ function showSignIn(message) {
   clearTimeout(timer);
   lostAt = null;
   setRefused("");
+  admin = null;  // the next token may be another reader's: nothing of this one's stays on the page
+  booksKey = booksShape = "";
+  notesShown = languagesShown = false;
+  $("readers").replaceChildren();
   $("content").hidden = true;
   $("signin").hidden = false;
   $("tokenError").hidden = !message;
@@ -679,10 +751,10 @@ function jobCard(j) {
   if (j.state === "failed" && whyFailed(j)) card.append(el("p", whyFailed(j), "hint"));
   const buttons = el("div", null, "row");
   const at = "/v1/jobs/" + encodeURIComponent(j.id);
-  if (j.can.continue) buttons.append(actionButton(t("continue"), "primary", () => api("POST", at + "/continue")));
-  if (j.can.hold) buttons.append(actionButton(t("hold"), "", () => api("POST", at + "/hold")));
+  if (j.can.continue && admin) buttons.append(actionButton(t("continue"), "primary", () => api("POST", at + "/continue")));
+  if (j.can.hold && admin) buttons.append(actionButton(t("hold"), "", () => api("POST", at + "/hold")));
   if (j.can.delete) buttons.append(actionButton(t("delete"), "danger", async () => {
-    if (confirm(t(narration ? "confirmNarr" : "confirmSync"))) await api("DELETE", at);
+    if (confirm(t(narration ? "confirmNarr" : "confirmSync"))) await api("DELETE", at + forEveryone());
   }));
   if (buttons.childElementCount) card.append(buttons);
   else if (j.state === "running") card.append(el("p", t("syncBusy"), "muted small why"));
@@ -736,7 +808,7 @@ function bookLine(b) {
 // keep theirs. A 404 is a copy that is gone already, deleted from the phone or the other page meanwhile.
 async function deleteBook(b) {
   for (const path of [...b.stories.map(id => "/v1/library/" + encodeURIComponent(id) + "?where=server&device=server-page"),
-                      ...b.jobs.map(id => "/v1/jobs/" + encodeURIComponent(id))]) {
+                      ...b.jobs.map(id => "/v1/jobs/" + encodeURIComponent(id) + forEveryone())]) {
     try { await api("DELETE", path); }
     catch (e) { if (e.status !== 404) throw e; }
   }
@@ -848,11 +920,128 @@ function fact(dl, name, value) {
 
 let lastHealth = null;
 
+// ---- The readers (GET /v1/readers), each with a token of their own. Only the first reader's token may ask: for the
+// others the page leaves out what they cannot do. Asked when the page opens and after a change.
+let admin = null;  // whether this is the first reader's token; null until the server has said it
+// a book two readers have sent is one job: from this page it goes for all of them, from a phone only for its reader
+const forEveryone = () => admin ? "?everyone=1" : "";
+
+async function copyText(text, shown) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* a page over plain http may not */ }
+  getSelection().selectAllChildren(shown);
+  return document.execCommand("copy");  // if this fails too, the text is selected: Ctrl+C
+}
+
+function pairField(name, value, copies) {
+  const box = el("div", null, "field"), line = el("div", null, "row"), shown = el(copies ? "code" : "span", value);
+  line.append(shown);
+  if (copies) {
+    const b = el("button", t("copy"));
+    b.type = "button";
+    b.setAttribute("aria-label", t("copy") + ": " + name);
+    b.addEventListener("click", async () => {
+      if (await copyText(value, shown)) { b.textContent = t("copied"); setTimeout(() => { b.textContent = t("copy"); }, 2000); }
+    });
+    line.append(b);
+  }
+  box.append(el("div", name, "muted small"), line);
+  return box;
+}
+
+// The code as the server sends it, one text per row with a 1 for each dark square, drawn as one path
+function qrPicture(rows, label) {
+  const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg"), path = document.createElementNS(NS, "path");
+  svg.setAttribute("viewBox", "0 0 " + rows[0].length + " " + rows.length);
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", label);
+  svg.setAttribute("shape-rendering", "crispEdges");
+  path.setAttribute("d", rows.flatMap((row, y) => [...row.matchAll(/1+/g)].map(m => "M" + m.index + " " + y + "h" + m[0].length + "v1h-" + m[0].length + "z")).join(""));
+  path.setAttribute("fill", "#000");
+  svg.append(path);
+  return svg;
+}
+
+function readerRow(r, open) {
+  const name = r.name || t("readerFirst"), at = "/v1/readers/" + encodeURIComponent(r.id), p = r.pairing;
+  const box = el("div", null, "reader"), top = el("div", null, "row"), text = el("div"), buttons = el("div", null, "row");
+  text.append(el("div", name + (r.isPrimary && r.name ? " (" + t("readerYou") + ")" : ""), "state"));
+  if (r.library) text.append(el("div", (r.library.stories === 1 ? t("story1") : t("storyN", count(r.library.stories)))
+                                       + (r.library.bytes ? " · " + size(r.library.bytes) : ""), "muted small"));
+  const act = (label, cls, run) => {
+    const b = actionButton(label, cls, run);
+    b.setAttribute("aria-label", label + ": " + name);
+    buttons.append(b);
+  };
+  act(t("readerRename"), "", async () => {
+    const answer = prompt(t("askReaderName"), r.name);
+    if (answer === null) return;
+    await api("PUT", at, { name: answer });
+    await loadReaders();
+    $("readersHead").focus();
+  });
+  if (!r.isPrimary) {
+    act(t("readerRotate"), "", async () => {
+      if (!confirm(t("confirmRotate", name))) return;
+      await api("POST", at + "/rotate");
+      await loadReaders(r.id);
+      $("readersHead").focus();
+    });
+    act(t("langRemove"), "danger", async () => {
+      if (!confirm(t("confirmRemoveReader", name))) return;
+      await api("DELETE", at + (confirm(t("confirmRemoveReaderData", name)) ? "?deleteData=1" : ""));
+      await loadReaders();
+      $("readersHead").focus();
+    });
+  }
+  top.append(text, buttons);
+  const more = el("details", null, "more"), pair = el("div", null, "pair"), fields = el("div", null, "fields");
+  more.open = !!open;
+  more.append(el("summary", t("readerConnect")), el("p", t("readerConnectNote"), "muted small"));
+  if (p.qr) pair.append(qrPicture(p.qr, t("qrOf", name)));
+  fields.append(pairField(t("fAddress"), p.url || t("noAddress"), !!p.url), pairField(t("tokenHead"), p.token, true));
+  if (p.code) fields.append(pairField(t("fCode"), p.code, false));
+  if (!p.qr) fields.append(el("p", t("readerNoQr"), "muted small"));
+  pair.append(fields);
+  more.append(pair);
+  box.append(top, more);
+  return box;
+}
+
+// [open]: the id of a reader whose address and token are shown at once, a new one or one with a new token
+async function loadReaders(open) {
+  let data = null;
+  try { data = await api("GET", "/v1/readers"); } catch (e) { if (e.status !== 403) throw e; }
+  admin = data !== null;
+  for (const id of ["readersHead", "readersCard", "languages", "langCard", "shareCard"]) $(id).hidden = !admin;
+  if (!admin) return;
+  $("readers").replaceChildren(...data.readers.map(r => readerRow(r, r.id === open)));
+  $("readersWarning").textContent = data.warning || "";
+  $("readersWarning").hidden = !data.warning;
+  // behind a proxy with a certificate browsers know there is no warning to explain
+  if (!data.readers[0].pairing.code) $("cert").hidden = true;
+}
+
+$("readerForm").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const button = $("readerAdd");
+  button.disabled = true;
+  setRefused("");
+  try {
+    const made = await api("POST", "/v1/readers", { name: $("readerName").value });
+    $("readerName").value = "";
+    await loadReaders(made.id);
+    $("readers").lastElementChild.scrollIntoView({ block: "center" });
+  } catch (e) { setRefused(e.message); }
+  button.disabled = false;
+});
+$("cert").hidden = location.protocol !== "https:";
+
 async function refresh() {
   clearTimeout(timer);
   try {
     const [health, jobs] = await Promise.all([api("GET", "/v1/health"), api("GET", "/v1/jobs")]);
     lastHealth = health;
+    if (admin === null) await loadReaders();
     $("signin").hidden = true;
     $("content").hidden = false;
     $("token").value = "";  // accepted: no longer needed on the page
@@ -869,7 +1058,7 @@ async function refresh() {
     $("powerNotice").hidden = !(health.powerOff && health.powerOff.pending);
     $("none").hidden = shown.length > 0;
     // for everything at once, as in the icon's menu: worth showing when there is more than one job to press
-    const canHold = shown.filter(j => j.can.hold).length, onHold = shown.filter(j => j.state === "held").length;
+    const canHold = admin ? shown.filter(j => j.can.hold).length : 0, onHold = admin ? shown.filter(j => j.state === "held").length : 0;
     $("holdAll").hidden = canHold < 2;
     $("continueAll").hidden = onHold < 2;
     $("all").hidden = canHold < 2 && onHold < 2;
@@ -888,7 +1077,7 @@ async function refresh() {
     $("checkNote").textContent = t($("checkNote").dataset.t);
     if (health.reportUrl) $("report").href = health.reportUrl;
     $("reportLine").hidden = !health.reportUrl;
-    if (!languagesShown) loadLanguages();  // once when the page opens; then after each change
+    if (!languagesShown && admin) loadLanguages();  // once when the page opens; then after each change
   } catch (e) {
     if (e.status === 401) { showSignIn(token ? t("badToken") : ""); return; }
     if (lostAt === null) lostAt = new Date().toLocaleTimeString(LANG, { hour: "2-digit", minute: "2-digit" });
