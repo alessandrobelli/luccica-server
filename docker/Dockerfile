@@ -3,6 +3,8 @@
 #   docker run --gpus all -p 8765:8765 -v raccontami-data:/data raccontami-server
 # Everything that must survive a restart (jobs, token, models, compiled voice cache)
 # lives in /data: mount a persistent volume there, or narrations start over.
+#   docker exec -it <container> readers pair     what the app asks for, with a QR code (the log never has the token)
+# Without a graphics card: docker/Dockerfile.cpu.
 FROM nvidia/cuda:12.8.1-cudnn-runtime-ubuntu24.04
 
 ENV DEBIAN_FRONTEND=noninteractive PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 \
@@ -24,7 +26,8 @@ RUN python3.12 -m venv --system-site-packages /opt/raccontami/env \
  && python3.12 -m venv --system-site-packages /opt/raccontami/tts/env-c \
  && /opt/raccontami/tts/env-c/bin/pip install -r requirements-qwen.txt
 COPY . .
+RUN install -m 755 docker/readers.sh /usr/local/bin/readers
 
-ENV RACCONTAMI_HOME=/data RACCONTAMI_TTS=/opt/raccontami/tts RACCONTAMI_CACHE=/data/cache
+ENV RACCONTAMI_HOME=/data RACCONTAMI_TTS=/opt/raccontami/tts RACCONTAMI_CACHE=/data/cache RACCONTAMI_HEADLESS=1
 EXPOSE 8765
 CMD ["bash", "docker/entrypoint.sh"]

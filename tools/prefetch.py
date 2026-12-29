@@ -4,7 +4,8 @@ the downloads. Safe to run again: finished files are skipped.
   python tools/prefetch.py
 
 The languages are the server's (RACCONTAMI_LANGUAGES, English and Italian without it): their word-timing
-models, their voice models (raccontami_sync/languages.py) and Whisper.
+models, their voice models (raccontami_sync/languages.py) and Whisper. With RACCONTAMI_SKIP_NARRATION=1
+the voice models are left out.
 """
 
 import logging
@@ -32,8 +33,10 @@ os.environ.setdefault("DISABLE_SAFETENSORS_CONVERSION", "1")
 logging.getLogger("torch.distributed.elastic.multiprocessing.redirects").setLevel(logging.ERROR)  # a note that changes nothing
 
 LANGS = languages.enabled(os.environ)
-REPOS = languages.downloads(LANGS)
 ALIGNERS = {languages.LANGUAGES[lang]["aligner"] for lang in LANGS}
+# as narrate.skipped() reads it, which cannot be asked before the word-timing models are here
+SYNC_ONLY = os.environ.get("RACCONTAMI_SKIP_NARRATION", "").strip().lower() not in ("", "0", "off", "no", "false")
+REPOS = [repo for repo in languages.downloads(LANGS) if repo in ALIGNERS or not SYNC_ONLY]
 
 total = len(REPOS) + 1  # and Whisper, below
 for at, repo in enumerate(REPOS, 1):

@@ -1,3 +1,5 @@
 # a batch file is read by cmd.exe as it is stored: kept with Windows line ends, also when downloaded from GitHub
 *.cmd -text
 *.bat -text
+# a shell script with Windows line ends does not run: kept as it is stored, also when it is copied into a Docker image from Windows
+*.sh text eol=lf

@@ -58,8 +58,17 @@ def voice_environ(base, voice: str) -> dict:
     return envs.environ(base, HOME, TTS, languages.VOICE_MODELS[voice]["env"], PACKAGED)
 
 
+def skipped(env=os.environ) -> bool:
+    """RACCONTAMI_SKIP_NARRATION=1: the server only syncs and keeps the library, positions, notes and groups, for a small
+    computer without a graphics card."""
+    return env.get("RACCONTAMI_SKIP_NARRATION", "").strip().lower() not in ("", "0", "off", "no", "false")
+
+
 def installed_voices() -> set[str]:
-    """The voice models whose environment is on this computer (the installer makes only the chosen ones)."""
+    """The voice models whose environment is on this computer (the installer makes only the chosen ones). None when
+    narration is turned off."""
+    if skipped():
+        return set()
     return {v for v in languages.VOICE_MODELS if envs.installed(HOME, TTS, languages.VOICE_MODELS[v]["env"], PACKAGED)}
 
 
@@ -80,7 +89,8 @@ def _base_voices(data: Path) -> dict:
                     and "qwen3" in languages.LANGUAGES[lang]["voices"] and _for_qwen(v):
                 out[lang] = languages.voice_config(lang, "qwen3", _voice_python("qwen3"), data)
             out.setdefault(lang, {}).update(v)
-    return out
+    # a language that voices.json changes but no installed voice model reads has no narration
+    return {} if skipped() else {lang: v for lang, v in out.items() if "engine" in v}
 
 
 def with_voice(config: dict, voice: dict) -> dict:

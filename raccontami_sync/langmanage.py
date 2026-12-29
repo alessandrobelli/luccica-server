@@ -41,20 +41,21 @@ def _narrator(data: Path, code: str) -> Path:
     return Path(data) / "narrators" / f"voxcpm2_{code}_ref.wav"
 
 
-def status(enabled, installed_voices, hub: Path, models: Path, data: Path, samples: set[str] | None = None) -> list[dict]:
+def status(enabled, installed_voices, hub: Path, models: Path, data: Path, samples: set[str] | None = None,
+           narrates: bool = True) -> list[dict]:
     """Every language of the catalogue: installed or not, its voice, the space it takes, and whether the page
     can add it ("here": its voice model is installed) or the installer must ("installer": it needs a voice
-    model's environment, which only the installer makes)."""
+    model's environment, which only the installer makes). Without narration ([narrates]) no language needs a voice."""
     have = languages.samples(data) if samples is None else samples
     rows = []
     for code, lang in languages.LANGUAGES.items():
-        planned = next(iter(languages.voices_needed([code], have)), None)
+        planned = next(iter(languages.voices_needed([code], have)), None) if narrates else None
         voice = languages.voice_for(code, installed_voices, have) or planned
         installed = code in enabled
         narrator = _narrator(data, code)
         rows.append({
             "code": code, "name": lang["name"], "installed": installed, "tested": lang["tested"],
-            "makesNarrator": bool(languages.narrators_to_make([code])) and not narrator.exists(),
+            "makesNarrator": narrates and bool(languages.narrators_to_make([code])) and not narrator.exists(),
             "voice": languages.VOICE_MODELS[voice]["label"] if voice else None,
             "narrator": "made" if narrator.exists() else ("shipped" if code in languages.samples() else None),
             "add": "here" if planned is None or planned in installed_voices else "installer",

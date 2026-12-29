@@ -609,7 +609,8 @@ async def _lifespan(_app):
                                         for k, m in sorted(pipeline.ALIGN_MODELS.items())),
                  "The phone app offers these. Add more on the server's page, under Languages."),
                 ("Voices", "\n".join(f"{LANG_NAMES.get(k, k)}: {v.get('label', v['engine'])}"
-                                     for k, v in voices.items()), ""),
+                                     for k, v in voices.items()) or "none",
+                 "This server does not narrate (RACCONTAMI_SKIP_NARRATION)." if narrate.skipped() else ""),
             ]),
             ("UNFINISHED WORK",
              ([("Resuming", "\n".join(j.label() for j in waiting), "")] if waiting else [])
@@ -1715,7 +1716,8 @@ def _set_languages(langs: list[str]) -> None:
 @app.get("/v1/languages", dependencies=[Depends(auth)], tags=["Server page"], summary="Every language the server can have")
 def list_languages():
     """Every language the server can have: installed or not, its voice, the space it takes, how to add it."""
-    return {"languages": langmanage.status(languages.enabled(os.environ), narrate.installed_voices(), HUB, MODELS_DIR, DATA),
+    return {"languages": langmanage.status(languages.enabled(os.environ), narrate.installed_voices(), HUB, MODELS_DIR, DATA,
+                                            narrates=not narrate.skipped()),
             "shared": not langmanage.ours(HUB, MODELS_DIR), "adding": dict(ADDING), "narrator": languages.NARRATOR}
 
 
@@ -1762,7 +1764,7 @@ def _add_language(code: str, description: str) -> None:
         log(f"adding {lang['name']}: its word-timing model")
         aligners.fetch(lang["aligner"])
         narrator = DATA / "narrators" / f"voxcpm2_{code}_ref.wav"
-        if languages.narrators_to_make([code]) and not narrator.exists():
+        if not narrate.skipped() and languages.narrators_to_make([code]) and not narrator.exists():
             ADDING.update(step="narrator")
             log(f"adding {lang['name']}: making its narrator (a few minutes on the graphics card)")
             done = subprocess.run([narrate._voice_python("voxcpm2"), str(paths.REPO / "tools" / "make_narrator.py"), code,
@@ -1791,12 +1793,12 @@ def add_language(code: str, body: dict = Body(default={})):
         raise HTTPException(status_code=404, detail="This language is not one the server knows.")
     if code in languages.enabled(os.environ):
         raise HTTPException(status_code=400, detail=f"{languages.name(code)} is already installed.")
-    voice = next(iter(languages.voices_needed([code], languages.samples(DATA))), None)
+    voice = None if narrate.skipped() else next(iter(languages.voices_needed([code], languages.samples(DATA))), None)
     if voice and voice not in narrate.installed_voices():
         raise HTTPException(status_code=409, detail=f"{languages.name(code)} needs the voice model "
                             f"{languages.VOICE_MODELS[voice]['label']}, which only the installer can add: open it again and tick "
                             f"{languages.name(code)}.")
-    if any(j.state == "running" for j in jobs.values()) and languages.narrators_to_make([code]):
+    if any(j.state == "running" for j in jobs.values()) and not narrate.skipped() and languages.narrators_to_make([code]):
         raise HTTPException(status_code=409, detail="Wait until the work running now has ended: making a narrator needs the graphics card.")
     with _adding_lock:
         if ADDING["step"] in ("model", "narrator"):
