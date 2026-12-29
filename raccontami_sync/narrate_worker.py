@@ -1,9 +1,9 @@
 """Narration worker: reads <job>/plan.json and writes one WAV per text piece
 into <job>/pieces/. Runs inside the voice's own Python environment (VoxCPM2
 and Qwen3-TTS need different libraries than the sync server), so it imports
-nothing from this package, except two files from this folder that need only the standard library:
-gpu_share.py (with RACCONTAMI_GPU_SHARE_FILE set, it pauses after each piece to keep to that share) and
-languages.py (the voice model at the commit setup fetched).
+nothing from this package, except three files from this folder that need only the standard library:
+gpu_share.py (with RACCONTAMI_GPU_SHARE_FILE set, it pauses after each piece to keep to that share),
+languages.py (the voice model at the commit setup fetched) and device.py (what the voice runs on).
 
 Pieces already on disk are skipped, so a job interrupted by a restart or a
 power cut continues where it stopped. Each piece is written to a temporary
@@ -88,14 +88,16 @@ def plausible(seconds: float, text: str) -> bool:
 
 class VoxCPM2Voice:
     def __init__(self, cfg: dict):
-        from languages import snapshot  # this folder is first on the path of a script run by its path
+        import device  # this folder is first on the path of a script run by its path
+        from languages import snapshot
         from voxcpm import VoxCPM
 
         self.ref = cfg["voice"]
+        dev = device.pick()
         self.model = VoxCPM.from_pretrained(snapshot(cfg.get("model", "openbmb/VoxCPM2")), load_denoiser=False,
-                                            optimize=True)
+                                            device=dev, optimize=dev == "cuda")  # it can only be compiled there
         self.sr = self.model.tts_model.sample_rate
-        for _ in range(2):  # compiles the model; minutes the first time, then cached on disk
+        for _ in range(2 if dev == "cuda" else 0):  # compiles the model; minutes the first time, then cached on disk
             self.model.generate(text="Prova di riscaldamento.", reference_wav_path=self.ref)
 
     def speak(self, text: str, clip: str | None = None) -> np.ndarray:
@@ -105,13 +107,32 @@ class VoxCPM2Voice:
 
 class QwenVoice:
     def __init__(self, cfg: dict):
-        from faster_qwen3_tts import FasterQwen3TTS
+        import device
         from languages import snapshot
 
+        dev = device.pick()
+        path = snapshot(cfg.get("model", "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"))
         self.speaker, self.language = cfg["speaker"], cfg["language"]
-        self.model = FasterQwen3TTS.from_pretrained(snapshot(cfg.get("model", "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice")))
         self.sr = 24000
+        if dev != "cuda":
+            self.model = self._standard(path, dev)
+            return
+        from faster_qwen3_tts import FasterQwen3TTS
+
+        self.model = FasterQwen3TTS.from_pretrained(path)
         self.speak("Warm-up.")
+
+    @staticmethod
+    def _standard(path: str, dev: str):
+        """The model's ordinary version, much slower: the fast one is made of CUDA graphs and refuses anything else."""
+        import torch
+
+        try:
+            from qwen_tts import Qwen3TTSModel
+        except ImportError as e:
+            raise RuntimeError("the Qwen3-TTS voice needs an NVIDIA graphics card on this server; "
+                               "choose a VoxCPM2 voice for this language") from e
+        return Qwen3TTSModel.from_pretrained(path, device_map=dev, torch_dtype=torch.float32)
 
     def speak(self, text: str, clip: str | None = None) -> np.ndarray:  # fixed speakers: no clips
         wavs, sr = self.model.generate_custom_voice(text=text, speaker=self.speaker, language=self.language)

@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from raccontami_sync import languages, settings  # noqa: E402
+from raccontami_sync import device, languages, settings  # noqa: E402
 
 settings.load()  # the models folder may be named there
 from raccontami_sync.paths import MODELS, model_homes  # noqa: E402
@@ -44,8 +44,10 @@ def main(argv=None) -> int:
 
     if args.seed is not None:
         torch.manual_seed(args.seed)
+    dev = device.pick()
     print(f"Making a narrator for {languages.name(args.lang)} (a few minutes the first time)...", flush=True)
-    model = VoxCPM.from_pretrained(languages.snapshot("openbmb/VoxCPM2"), load_denoiser=False)  # the commit setup fetched
+    model = VoxCPM.from_pretrained(languages.snapshot("openbmb/VoxCPM2"), load_denoiser=False,
+                                   device=dev, optimize=dev == "cuda")  # the commit setup fetched
     # a description in brackets before the text makes VoxCPM2 design the voice (no sample to copy)
     wav = model.generate(text=f"({args.description}){languages.SAMPLE_TEXT[args.lang]}")
     out = Path(args.out)

@@ -76,7 +76,7 @@ from starlette.concurrency import run_in_threadpool  # noqa: E402
 from starlette.requests import ClientDisconnect  # noqa: E402
 from starlette.responses import JSONResponse, Response  # noqa: E402
 
-from . import aligners, apidoc, awake, banner, books, cleanup, connect_window, desktopwindow, envs, gpu_share, langmanage, languages, narrate, pairing, paths, pipeline, power_off, retext, serverwindow, settings, single, tray, unfinished, voices as voiceshelf  # noqa: E402
+from . import aligners, apidoc, awake, banner, books, cleanup, connect_window, desktopwindow, device, envs, gpu_share, langmanage, languages, narrate, pairing, paths, pipeline, power_off, retext, serverwindow, settings, single, tray, unfinished, voices as voiceshelf  # noqa: E402
 from .disk import full_as  # noqa: E402
 from .gate import Gate  # noqa: E402
 from .groups import Groups, TooMany, valid as valid_groups  # noqa: E402
@@ -252,6 +252,7 @@ class JobState:
 
 # one job at a time on the GPU: a narration voice and Whisper together need ~12 GB
 ONE_JOB = os.environ.get("RACCONTAMI_ONE_JOB") == "1"
+device.wanted()  # a typo in RACCONTAMI_DEVICE stops the server here, not at the first sync
 pipeline.check_whisper_model(pipeline.WHISPER_MODEL)
 from whisper.tokenizer import LANGUAGES as WHISPER_LANGUAGES  # noqa: E402
 aligners.check(pipeline.ALIGN_MODELS, set(WHISPER_LANGUAGES), log)
@@ -457,29 +458,14 @@ def _narration_worker():
 
 
 def _gpu_name() -> str | None:
-    """The GPU's name, or None without one. CUDA can be installed with no card to use
-    (hidden from this process, or a driver without a device): that is "no GPU", not an error."""
-    import torch
-
-    try:
-        return torch.cuda.get_device_name(0) if torch.cuda.is_available() and torch.cuda.device_count() > 0 else None
-    except (AssertionError, RuntimeError):
-        return None
+    """The name of the card the work runs on, or None on the processor (device.py)."""
+    return device.gpu_name(device.pick())
 
 
 @functools.cache  # asked at every GET /v1/voices, and it stays the same while the server runs
 def _gpu_hardware() -> dict:
     """What the graphics card is, for the estimates: all None without one (see _gpu_name)."""
-    import torch
-
-    try:
-        if torch.cuda.is_available() and torch.cuda.device_count() > 0:
-            card = torch.cuda.get_device_properties(0)
-            return {"gpu": card.name, "vramGb": round(card.total_memory / 1024 ** 3, 1), "smCount": card.multi_processor_count,
-                    "computeCap": f"{card.major}.{card.minor}"}
-    except (AssertionError, RuntimeError):
-        pass
-    return {"gpu": None, "vramGb": None, "smCount": None, "computeCap": None}
+    return device.hardware(device.pick())
 
 
 def _free_bytes() -> int | None:

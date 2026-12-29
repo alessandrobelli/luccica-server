@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from raccontami_sync import languages, settings  # noqa: E402
+from raccontami_sync import device, languages, settings  # noqa: E402
 
 settings.load()  # the models folder may be named there
 from raccontami_sync.paths import MODELS, model_homes  # noqa: E402
@@ -242,7 +242,8 @@ def main(argv=None) -> int:
     torch.set_num_threads(2)
     print("stage: loading", flush=True)
     # not compiled (optimize): that takes minutes and pays off over a book, not over one sentence somebody waits for
-    model = VoxCPM.from_pretrained(languages.snapshot("openbmb/VoxCPM2"), load_denoiser=False, optimize=False)
+    model = VoxCPM.from_pretrained(languages.snapshot("openbmb/VoxCPM2"), load_denoiser=False,
+                                   device=device.pick(), optimize=False)
     wav, seed, floor = design(model, args.lang, args.description, args.seed, args.max_tries, args.max_floor_db)
     print("stage: saving", flush=True)
     save(wav, Path(args.out))

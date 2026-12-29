@@ -20,7 +20,7 @@ import numpy as np
 import torch
 import torchaudio.functional as AF
 
-from . import formats
+from . import device, formats
 from .aligners import align_models, letter_ids, load
 from .gpu_share import Pacer
 from .matcher import match
@@ -70,7 +70,8 @@ class Models:
         import whisper
 
         if self.whisper is None:
-            self.whisper = whisper.load_model(WHISPER_MODEL, device="cuda", download_root=str(self.cache_dir / "whisper"))
+            self.whisper = whisper.load_model(WHISPER_MODEL, device=device.for_whisper(device.pick()),
+                                              download_root=str(self.cache_dir / "whisper"))
         self.last_used = time.monotonic()
         return self.whisper
 
@@ -87,7 +88,7 @@ class Models:
             if self.whisper is None:
                 return False
             self.whisper = None
-            torch.cuda.empty_cache()
+            device.empty_cache(device.pick())
             return True
 
     def unload_now(self) -> bool:
@@ -101,7 +102,7 @@ class Models:
             if loaded and time.monotonic() - self.last_used > (self.idle_unload_s if after is None else after):
                 self.whisper = None
                 self.aligners.clear()
-                torch.cuda.empty_cache()
+                device.empty_cache(device.pick())
                 return True
         return False
 
@@ -110,7 +111,8 @@ class Aligner:
     def __init__(self, model_id: str):
         self.model_id = model_id
         self.proc, model = load(model_id)  # at the commit setup fetched (aligners.load)
-        self.model = model.to("cuda").eval()
+        self.device = device.pick()
+        self.model = model.to(self.device).eval()
         self.vocab = self.proc.tokenizer.get_vocab()
         self.blank = self.proc.tokenizer.pad_token_id
         self.sep = self.vocab.get("|")
@@ -120,7 +122,7 @@ class Aligner:
 
     @torch.inference_mode()
     def emissions(self, wav: np.ndarray) -> torch.Tensor:
-        x = self.proc(wav, sampling_rate=SR, return_tensors="pt").input_values.to("cuda")
+        x = self.proc(wav, sampling_rate=SR, return_tensors="pt").input_values.to(self.device)
         return torch.log_softmax(self.model(x).logits, dim=-1)
 
     def align(self, wav: np.ndarray, words: list[str]):
@@ -138,7 +140,7 @@ class Aligner:
         out = [None] * len(words)
         if not targets:
             return out
-        em = self.emissions(wav)
+        em = device.align_emissions(self.emissions(wav))
         n_frames = em.shape[1]
         if len(targets) * 1.1 > n_frames:
             return out
@@ -206,7 +208,7 @@ def transcribe(models: Models, audio: np.ndarray, lang: str, progress: Progress)
     try:
         with models.lock:
             model = models.get_whisper()
-            res = model.transcribe(audio, language=lang, word_timestamps=True,
+            res = model.transcribe(audio, language=lang, word_timestamps=True, fp16=device.use_fp16(model.device.type),
                                    condition_on_previous_text=False, verbose=False)
     finally:
         wt.tqdm = original
