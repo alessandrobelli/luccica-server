@@ -1,5 +1,6 @@
 """What the models run on (device.py), with a stand-in for PyTorch: these also run where it is not installed."""
 
+import importlib.util
 import sys
 import types
 import unittest
@@ -143,6 +144,7 @@ class CardTest(unittest.TestCase):
             self.assertEqual({"gpu": "NVIDIA Test 16", "vramGb": 16.0, "smCount": 84, "computeCap": "12.0"}, device.hardware("cuda"))
 
 
+@unittest.skipUnless(importlib.util.find_spec("numpy"), "narration needs the server's Python environment (missing: numpy)")
 class VoiceModelTest(unittest.TestCase):
     """The narration worker, with stand-ins for the voice models: none is loaded."""
 
