@@ -515,7 +515,9 @@ For the first reader:
   characters. `400`: no name. `409`: the name is taken, or there are 100 readers already.
 - `PUT /v1/readers/{id}` with `{"name"}` → the reader. `primary` is the first reader, whose name may also be empty.
 - `POST /v1/readers/{id}/rotate` → the reader with a new token; the old one stops working at once. `400` for `primary`:
-  that token is the server's own (`token.txt`).
+  that token is the server's own (`token.txt`). Tokens never rotate automatically. Because the app identifies readers by a
+  hash of the token (there is no separate reader id in `/v1/health`), a rotated token is treated as a fresh connection:
+  the app asks the library question again, and unsent deletions from the old token stay unsent.
 - `DELETE /v1/readers/{id}` → `{"removed": "<id>", "dataDeleted"}`. The token stops working at once. The files stay unless
   `?deleteData=1` is given, and the jobs they sent stay either way. `400` for `primary`.
 

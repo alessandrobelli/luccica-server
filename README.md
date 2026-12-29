@@ -293,7 +293,9 @@ positions, notes and groups. The voices, the languages and the queue of work are
 You, who installed the server, are its first reader: your token, stories and positions stay as they are. Add
 somebody on the server's page, under **Readers**, with your own token: type a name, press **Add**, open **Connect a
 phone** and let them scan the QR code. There you can also rename a reader, give them a **New token** (the old one
-stops working at once: for a lost phone) or remove them.
+stops working at once: for a lost phone) or remove them. Tokens never change by themselves; after **New token**, a
+reconnecting phone treats it as a fresh connection (it asks the library question again, and offline deletions queued
+under the old token are not replayed).
 
 The same from a terminal, also over SSH and while the server is stopped:
 
