@@ -48,7 +48,13 @@ while [ $# -gt 0 ]; do
 done
 PUBLIC_URL="${PUBLIC_URL%/}"
 # as the server checks it (raccontami_sync/address.py): found now, not at its start
-if [ -n "$PUBLIC_URL" ] && ! printf '%s\n' "$PUBLIC_URL" | grep -Eq '^https?://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$'; then
+url_fits() (  # the whole value, not one of its lines; in a subshell, for the letters of ASCII only
+  LC_ALL=C
+  [[ "$1" =~ ^https?://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:([0-9]{1,5}))?$ ]] || exit 1
+  port="${BASH_REMATCH[3]:-443}"
+  [ "${#1}" -le 200 ] && [[ "$1" != *..* ]] && ((10#$port > 0 && 10#$port < 65536))
+)
+if [ -n "$PUBLIC_URL" ] && ! url_fits "$PUBLIC_URL"; then
   echo "--public-url $PUBLIC_URL: write https:// or http://, the name or address, and the port if there is one, such as https://books.example.com" >&2
   exit 2
 fi

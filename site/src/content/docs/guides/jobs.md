@@ -34,7 +34,7 @@ Ask `GET /v1/jobs/{id}` every 5 seconds or so.
 |---|---|
 | `queued` | Waiting its turn. Syncs and narrations have a line each. |
 | `running` | `stage` says what it is doing, `progress` goes from 0 to 1, `etaSeconds` is an estimate once there is one. |
-| `held` | On hold until the person at the server continues it. |
+| `held` | On hold until somebody continues it: who put it on hold, or the person who runs the server. |
 | `done` | Finished: get the result. |
 | `failed` | `error` says why, in a sentence for the reader. |
 

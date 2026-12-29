@@ -247,6 +247,7 @@ const TEXTS = {
     confirmSync: "Delete this sync and everything made for it so far?\n\nThis cannot be undone.",
     syncBusy: "A sync cannot be put on hold or deleted while it runs: it has no place to stop and pick up again. It ends by itself, usually within minutes.",
     heldNote: "Nothing works on it. Continue it here, or answer the question the server asks when it starts.",
+    heldNoteFirst: "Nothing works on it. The first reader of this server put it on hold, and only they can continue it.",
     fWhat: "What", whatNarr: "Narration: the server reads the text aloud", whatSync: "Sync: an audiobook lined up with its text",
     fBegins: "Begins", fLanguage: "Language", fLength: "Length", words: "{0} words", wordsAudio: "{0} words, about {1} of audio",
     fVoices: "Voices", voicesMany: "{0} narrators told by {1} voices", voiceOne: "one voice",
@@ -337,6 +338,7 @@ const TEXTS = {
     confirmSync: "Eliminare questa sincronizzazione e tutto quello che è stato fatto finora?\n\nNon si può annullare.",
     syncBusy: "Una sincronizzazione in corso non si può mettere in sospeso né eliminare: non ha un punto in cui fermarsi e riprendere. Finisce da sola, di solito in pochi minuti.",
     heldNote: "Nessuno ci sta lavorando. Riprendila da qui, oppure rispondi alla domanda che il server fa quando parte.",
+    heldNoteFirst: "Nessuno ci sta lavorando. L'ha messa in sospeso il primo lettore di questo server: solo il primo lettore può riprenderla.",
     fWhat: "Cosa", whatNarr: "Narrazione: il server legge il testo ad alta voce", whatSync: "Sincronizzazione: un audiolibro allineato al suo testo",
     fBegins: "Inizia", fLanguage: "Lingua", fLength: "Lunghezza", words: "{0} parole", wordsAudio: "{0} parole, circa {1} di audio",
     fVoices: "Voci", voicesMany: "{0} narratori letti da {1} voci", voiceOne: "una voce",
@@ -427,6 +429,7 @@ const TEXTS = {
     confirmSync: "Bu eşitleme ve şimdiye kadar onun için yapılan her şey silinsin mi?\n\nBu geri alınamaz.",
     syncBusy: "Çalışan bir eşitleme beklemeye alınamaz ve silinemez: durup kaldığı yerden sürdürebileceği bir yer yoktur. Kendiliğinden biter, çoğunlukla birkaç dakikada.",
     heldNote: "Üzerinde çalışılmıyor. Buradan sürdür ya da sunucunun başlarken sorduğu soruyu yanıtla.",
+    heldNoteFirst: "Üzerinde çalışılmıyor. Bu sunucunun ilk okuru beklemeye aldı; yalnızca o sürdürebilir.",
     fWhat: "Ne", whatNarr: "Seslendirme: sunucu metni sesli okur", whatSync: "Eşitleme: bir sesli kitap metniyle hizalanır",
     fBegins: "Başlangıç", fLanguage: "Dil", fLength: "Uzunluk", words: "{0} sözcük", wordsAudio: "{0} sözcük, yaklaşık {1} ses",
     fVoices: "Sesler", voicesMany: "{0} anlatıcı, {1} sesle", voiceOne: "tek ses",
@@ -751,14 +754,14 @@ function jobCard(j) {
   if (j.state === "failed" && whyFailed(j)) card.append(el("p", whyFailed(j), "hint"));
   const buttons = el("div", null, "row");
   const at = "/v1/jobs/" + encodeURIComponent(j.id);
-  if (j.can.continue && admin) buttons.append(actionButton(t("continue"), "primary", () => api("POST", at + "/continue")));
-  if (j.can.hold && admin) buttons.append(actionButton(t("hold"), "", () => api("POST", at + "/hold")));
+  if (j.can.continue) buttons.append(actionButton(t("continue"), "primary", () => api("POST", at + "/continue")));
+  if (j.can.hold) buttons.append(actionButton(t("hold"), "", () => api("POST", at + "/hold")));
   if (j.can.delete) buttons.append(actionButton(t("delete"), "danger", async () => {
     if (confirm(t(narration ? "confirmNarr" : "confirmSync"))) await api("DELETE", at + forEveryone());
   }));
   if (buttons.childElementCount) card.append(buttons);
   else if (j.state === "running") card.append(el("p", t("syncBusy"), "muted small why"));
-  if (j.state === "held") card.append(el("p", t("heldNote"), "muted small why"));
+  if (j.state === "held") card.append(el("p", t(j.can.continue ? "heldNote" : "heldNoteFirst"), "muted small why"));
   if (lastHealth && lastHealth.powerOff && (j.powerOff || (["queued", "running"].includes(j.state) && !j.holding))) {
     card.append(...powerChoice(j, at));
   }

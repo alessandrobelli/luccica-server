@@ -95,7 +95,7 @@ RACCONTAMI_HOME=/srv/raccontami ./install/install-linux.sh --cpu --headless --se
 - `--cpu` installs about 6 GB instead of 35. The server syncs audiobooks on the processor, which is much slower,
   and keeps the library, reading positions, notes and groups. It does not narrate.
 - `--with-voices` adds the narrator voices (30 GB more). Without a graphics card they are very slow, so it is
-  only worth trying on a fast computer.
+  only worth trying on a fast computer. New voices cannot be designed from the app there: it takes too long.
 - `--skip-models` downloads no model until a sync needs it: for a server that only keeps your books.
 
 ### Without a screen
@@ -315,8 +315,10 @@ cd "$env:USERPROFILE\raccontami\raccontami-server"
 ```
 
 - **Only the first reader** manages the server: readers, languages, how much of the graphics card the work takes,
-  putting work on hold, turning the PC off. The others see their own jobs and books, and can delete those; **Pause** in
-  their app answers that only the first reader can do it.
+  putting everything on hold, turning the PC off. The others see their own jobs and books, and can delete those.
+- **Everybody can pause** a book they sent and continue it, unless somebody else on the server sent the same book, or
+  you have set the PC to turn off after it: then it goes on. A pause ends when somebody else sends the book. What you
+  put on hold, only you can continue; you can hold and continue everybody's work.
 - **You can see their work.** The first reader's page lists the jobs of everybody, with their titles, and the
   files are on your computer. Separate tokens keep the shelves apart; they do not hide a reader's books from the
   person who runs the server.
@@ -325,7 +327,7 @@ cd "$env:USERPROFILE\raccontami\raccontami-server"
   connect your phones again.
 
 The readers are in `server-data/users.json` and `server-data/users/`: `users.json` holds their tokens, so keep it as
-private as `token.txt`.
+private as `token.txt`. On Linux and macOS the server makes both files readable only by the user it runs as.
 
 ## Your network
 
@@ -533,10 +535,10 @@ files: the installer rewrites them.
 | `RACCONTAMI_GPUS` | all | the NVIDIA card(s) to use, by their number in `nvidia-smi` (`1`) |
 | `RACCONTAMI_TLS` | on | `0`: plain HTTP (see [Your network](#your-network)) |
 | `RACCONTAMI_HOST`, `RACCONTAMI_PORT` | `0.0.0.0`, `8765` | where the server listens. The installer picks the next free port when 8765 is taken; if **Search local network** does not find it, type the address |
-| `RACCONTAMI_TOKEN` | random, saved in `token.txt` | the app's password, of the [first reader](#several-readers) |
+| `RACCONTAMI_TOKEN` | random, saved in `token.txt` | the app's password, of the [first reader](#several-readers): plain letters, digits and signs, or the server does not start |
 | `RACCONTAMI_PUBLIC_URL` | the computer's address on its network | the address phones use from elsewhere, such as `https://books.example.com`: shown by the page, the window and the pairing code. One that does not fit stops the start, with the reason |
 | `RACCONTAMI_HEADLESS` | found out on Linux | `1`: no window, icon or browser (see [Without a screen](#without-a-screen)); `0`: never so |
-| `RACCONTAMI_DEVICE` | `auto` | what the models run on: `cuda` (NVIDIA), `mps` (Apple, not tried yet) or `cpu`; `auto` takes the first there is |
+| `RACCONTAMI_DEVICE` | `auto` | what the models run on: `cuda` (NVIDIA), `mps` (Apple, not tried yet) or `cpu`; `auto` takes the first there is. Another word stops the start, with the reason |
 | `RACCONTAMI_SKIP_NARRATION` | off | `1`: the server does not narrate, and the app is offered no voice |
 | `RACCONTAMI_KEEP_AWAKE` | on | `0`: Windows may go to sleep while a job runs |
 | `RACCONTAMI_TRAY` | on | `0`: no icon next to the clock |

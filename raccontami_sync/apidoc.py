@@ -72,7 +72,8 @@ class Voice(_Doc):
 class LanguageVoices(_Doc):
     default: str = Field(description="The id of the voice with `default`; empty when the language has no voices to choose from.")
     engine: str = Field(description="The voice model that reads the language: `voxcpm2` has voices to choose from, `qwen3` has one.")
-    canDesign: bool = Field(description="Whether `POST /v1/voices/design` and `POST /v1/voices/design-jobs` take this language.")
+    canDesign: bool = Field(description="Whether `POST /v1/voices/design` and `POST /v1/voices/design-jobs` take this language. "
+                                       "False on a server without a graphics card.")
     designModel: Optional[str] = Field(None, description="The name of the voice model that designs, to show: `VoxCPM2`. Null without `canDesign`. "
                                                          "Missing on an older server, which takes no `description` in a design.")
     designEstimateSeconds: Optional[int] = Field(
@@ -191,7 +192,7 @@ class Job(_Doc):
     id: str = Field(description="A hash of what was sent: sending the same thing again gives the same job.")
     kind: Literal["sync", "narrate"]
     state: Literal["queued", "running", "held", "done", "failed"] = Field(
-        description="`held`: the person at the server put it on hold. Treat a state you do not know as waiting.")
+        description="`held`: on hold, until somebody continues it. Treat a state you do not know as waiting.")
     stage: Optional[str] = Field(
         None, description="What it is doing: `queued`, `decode`, `transcribe`, `match`, `align`, `narrate`, `encode`, `done` "
                           "or `held`.")

@@ -91,14 +91,19 @@ def use_own_tools(env=None, is_packaged=None) -> str | None:
 def main() -> None:
     global current, _asked
     atexit.register(_end_here)  # before anything else registers something: the first one in is called last
-    from . import address, headless, settings
+    from . import address, device, headless, settings
 
     settings.load()  # before anything reads a setting: paths.py does when it is imported
     settings.use_gpus()  # before torch is imported: CUDA reads it once
     use_own_tools()
+    from .paths import DATA
+    from .readers import ReaderError, primary_token
+
     try:
         address.public_url()
-    except ValueError as e:
+        device.wanted()
+        primary_token(os.environ, DATA)
+    except (ValueError, ReaderError) as e:
         sys.exit(str(e))  # a typing mistake in the settings: a sentence, not a traceback
     no_desktop = headless.wanted()
     if not no_desktop:
@@ -108,7 +113,6 @@ def main() -> None:
         from . import desktopwindow
 
         desktopwindow.install()  # without a console (background.py): the same look in a real window, shown when asked
-    from .paths import DATA
 
     start = options()
     if wants_tls():

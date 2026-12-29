@@ -8,7 +8,7 @@ server. Each other reader is a line in <data>/users.json and has a folder of the
   <data>/users/<id>/         library/, positions.json, notes/, groups.json, made when they are first needed
 
 users.json is read again whenever it has changed, so what the command line changes holds at once for a server that
-is running. The command line also works while the server is stopped, and over SSH:
+is running. Whoever changes it holds the lock of <data>/users.lock, so two programs never undo each other's change. The command line also works while the server is stopped, and over SSH:
 
   python -m raccontami_sync.readers list
   python -m raccontami_sync.readers add Anna
@@ -23,6 +23,7 @@ Only the standard library at the top, and no paths.py: it reads the settings whe
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -35,10 +36,13 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from .jsonfile import read_json, write_json
+from .jsonfile import give_to_owner, read_json, write_json, write_text
 
 PRIMARY = "primary"  # the id of the reader the server belongs to
-FILE, FOLDER = "users.json", "users"
+FILE, FOLDER, LOCK = "users.json", "users", "users.lock"
+PAUSE, TRIES = 0.02, 50  # another program has the file open for a moment (Windows): how often it is tried again, in seconds
+LOCK_TRIES = 500  # the same for a change another program is making: several can wait in line
+SETTLED = 2_000_000_000  # nanoseconds: two changes closer than a drive's clock can tell apart look like one
 MAX_NAME = 60
 MAX_READERS = 100
 ID = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?")  # with fullmatch: a folder's name, so nothing else gets through
@@ -99,9 +103,11 @@ class Reader:
 
 
 def clean_name(value) -> str:
-    """A name as it is shown: one line, without the characters that cannot be seen, at most 60 long."""
+    """A name as it is shown: one line, without the characters that cannot be seen, at most 60 long. An "ë" typed as one
+    character or as an e and two dots is the same name."""
     if not isinstance(value, str):
         raise ReaderError(400, "name must be a text.")
+    value = unicodedata.normalize("NFC", value)
     seen = "".join(" " if c.isspace() else c for c in value if c.isspace() or unicodedata.category(c)[0] != "C")
     return " ".join(seen.split())[:MAX_NAME].strip()
 
@@ -114,14 +120,72 @@ def slug(name: str) -> str:
 
 
 def primary_token(env, data: Path) -> str:
-    """The server's own token: RACCONTAMI_TOKEN, else <data>/token.txt, made at the first start."""
-    if env.get("RACCONTAMI_TOKEN"):
-        return env["RACCONTAMI_TOKEN"]
+    """The server's own token: RACCONTAMI_TOKEN, else <data>/token.txt, made at the first start. ValueError, in plain
+    words, for one that no app could send, or that would let anybody in."""
+    if given := env.get("RACCONTAMI_TOKEN", "").strip():
+        return _sendable(given, "RACCONTAMI_TOKEN")
     f = data / "token.txt"
     if not f.exists():
         data.mkdir(parents=True, exist_ok=True)
-        f.write_text(secrets.token_urlsafe(24), encoding="utf-8")
-    return f.read_text(encoding="utf-8").strip()
+        with _one_program(data):  # the server and the command line may both be the first
+            if not f.exists():
+                write_text(f, secrets.token_urlsafe(24), private=True)
+    try:
+        token = f.read_text(encoding="utf-8").strip()
+    except UnicodeDecodeError:
+        token = "\ufffd"
+    if not token:
+        raise ValueError(f"{f} is empty: write a token in it, or delete it and the server makes a new one.")
+    return _sendable(token, str(f))
+
+
+def _sendable(token: str, where: str) -> str:
+    if not token.isascii() or not token.isprintable():
+        raise ValueError(f"The token in {where} can only have plain letters, digits and signs (ASCII): the apps cannot send another one.")
+    return token
+
+
+@contextlib.contextmanager
+def _one_program(data: Path):
+    """Only one at a time, among all the programs that change the readers of [data]. Waits for the others, not for ever.
+    The system lets go of the lock when a program ends, however it ends. Not to be taken twice by one thread."""
+    file = data / LOCK
+    is_new = not file.exists()
+    with open(file, "a+b") as f:
+        if is_new:
+            give_to_owner(file)
+        for left in range(LOCK_TRIES, -1, -1):
+            try:
+                _lock(f)
+                break
+            except (BlockingIOError, PermissionError):  # somebody else has it
+                if not left:
+                    raise ReaderError(503, "Another program is changing the readers of this server. Try again in a moment.")
+                time.sleep(PAUSE)
+        try:
+            yield
+        finally:
+            _unlock(f)
+
+
+if os.name == "nt":
+    import msvcrt
+
+    def _lock(f) -> None:
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+
+    def _unlock(f) -> None:
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+else:
+    import fcntl
+
+    def _lock(f) -> None:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def _unlock(f) -> None:
+        fcntl.flock(f, fcntl.LOCK_UN)
 
 
 class Readers:
@@ -134,7 +198,8 @@ class Readers:
         self.env = os.environ if env is None else env
         self._primary = primary or (lambda: self._open(self.data))
         self._lock = threading.RLock()
-        self._seen = None  # the file as it was when it was last read: its time, size and number; None when there was none
+        # the file as it was when it was last read: its time, size and number; None when there was none, () to read it again
+        self._seen = None
         self._name, self._extra = "", []
         self._damaged = False
         self._stores: dict[str, Stores] = {}  # by Reader.mark
@@ -163,18 +228,40 @@ class Readers:
         return found
 
     def find(self, id_or_name: str) -> Reader:
-        """For the command line: a reader by id, else by name, however it is written (names are used once)."""
+        """For the command line: a reader by id or by name, however it is written (names are used once). An id stays when
+        its reader is renamed, so it can be somebody else's name by now: then nobody is guessed."""
         wanted = id_or_name.strip()
-        everyone = self.all()
-        found = [r for r in everyone if r.id == wanted] or [r for r in everyone if r.name and r.name.casefold() == wanted.casefold()]
+        everyone, name = self.all(), clean_name(wanted).casefold()
+        found = [r for r in everyone if r.id == wanted]
+        found += [r for r in everyone if r.name and r.name.casefold() == name and r not in found]
         if not found:
             raise ReaderError(404, f"There is no reader {wanted!r}. The command list shows them.")
+        if len(found) > 1:
+            by_id, by_name = found
+            raise ReaderError(409, f"{wanted!r} is the id of {by_id.name or 'the first reader'} and the name of the reader with "
+                                   f"the id {by_name.id}. Write {by_name.id} for the second"
+                                   + (f", and the name {by_id.name!r} for the first." if by_id.name else "."))
         return found[0]
 
     # ---- changing them
 
-    def add(self, name) -> Reader:
+    @contextlib.contextmanager
+    def _changing(self):
+        """Around every change: nobody else, in this program or another, changes the readers meanwhile, and those known
+        here are the ones in the file."""
         with self._lock:
+            self.data.mkdir(parents=True, exist_ok=True)
+            with _one_program(self.data):
+                for left in range(TRIES, -1, -1):
+                    if self._refresh():
+                        break
+                    if not left:
+                        raise ReaderError(503, f"{FILE} in the server's data folder cannot be read now. Try again in a moment.")
+                    time.sleep(PAUSE)
+                yield
+
+    def add(self, name) -> Reader:
+        with self._changing():
             name = self._free_name(name)
             if len(self._extra) >= MAX_READERS:
                 raise ReaderError(409, f"A server has at most {MAX_READERS} readers.")
@@ -184,7 +271,7 @@ class Readers:
 
     def rename(self, reader_id: str, name) -> Reader:
         """Also the primary reader, whose name may be empty: they are then not named to the apps."""
-        with self._lock:
+        with self._changing():
             reader = self.get(reader_id)
             if reader.is_primary:
                 self._save("" if clean_name(name) == "" else self._free_name(name, but=PRIMARY), self._extra)
@@ -195,7 +282,7 @@ class Readers:
 
     def rotate(self, reader_id: str) -> Reader:
         """A new token; the old one stops working at once."""
-        with self._lock:
+        with self._changing():
             if self.get(reader_id).is_primary:
                 raise ReaderError(400, "The first reader's token is the server's own: it is changed in token.txt, or in "
                                        "RACCONTAMI_TOKEN, with the server stopped.")
@@ -205,14 +292,18 @@ class Readers:
 
     def remove(self, reader_id: str, delete_data: bool = False) -> bool:
         """Their token stops working at once. Their folder stays unless [delete_data]; returns whether it is gone."""
-        with self._lock:
-            if self.get(reader_id).is_primary:
+        with self._changing():
+            reader = self.get(reader_id)
+            if reader.is_primary:
                 raise ReaderError(400, "The first reader cannot be removed: the server is theirs.")
             self._save(self._name, [r for r in self._extra if r["id"] != reader_id])
+            self._stores.pop(reader.mark, None)
             folder = self.folder(reader_id)
-            if delete_data and folder.is_dir() and not folder.is_symlink():
-                shutil.rmtree(folder, ignore_errors=True)
-            return not folder.exists()
+            # looked at here: a folder that is there keeps its id from a new reader until it is gone (_free_id)
+            doomed = delete_data and folder.is_dir() and not folder.is_symlink()
+        if doomed:  # a large library takes a while: nobody else's request waits for it
+            shutil.rmtree(folder, ignore_errors=True)
+        return not folder.exists()
 
     def folder(self, reader_id: str) -> Path:
         """An extra reader's folder. The id is checked here again: this is what becomes a path."""
@@ -228,6 +319,9 @@ class Readers:
 
     def _stores_of(self, reader: Reader) -> Stores:
         with self._lock:
+            self._refresh()
+            if reader.mark not in self._marks():  # removed while this request was on its way: their folder is not made again
+                raise ReaderError(401, "This reader's token is no longer valid.")
             if reader.mark not in self._stores:
                 self._stores[reader.mark] = self._open(self.folder(reader.id))
             return self._stores[reader.mark]
@@ -247,26 +341,41 @@ class Readers:
                 self.log(f"the library in {folder} cannot be used ({e})")
         return Stores(library, Positions(folder / "positions.json"), Notes(folder / "notes"), Groups(folder / "groups.json"))
 
-    def _refresh(self) -> None:
-        """Reads users.json again when it is not the one read last."""
+    def _marks(self) -> set[str]:
+        return {self._reader(r).mark for r in self._extra}
+
+    def _refresh(self) -> bool:
+        """Reads users.json again when it is not the one read last. False when it is there and cannot be read now (another
+        program has it open): the readers known until now stay, and it is read at the next look."""
         try:
             s = self.file.stat()
             now = (s.st_mtime_ns, s.st_size, s.st_ino)
+            if now == self._seen:
+                return True
+            data = json.loads(self.file.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            self._seen, self._damaged = None, False
+            self._know("", [])
+            return True
         except OSError:
-            now = None
-        if now == self._seen:
-            return
-        self._seen = now
-        if now is None:
-            self._name, self._extra, self._damaged = "", [], False
-        else:
-            data = read_json(self.file)
-            self._damaged = not isinstance(data, dict)
-            if self._damaged:  # those known until now stay, and it is not written over
+            return False
+        except ValueError:
+            data = None
+        # one written a moment ago is read again at the next look: a second change in the same instant can have the same
+        # time, the same size and even the number of the file it replaced
+        self._seen = now if time.time_ns() - s.st_mtime_ns > SETTLED else ()
+        if not isinstance(data, dict):  # those known until now stay, and it is not written over
+            if not self._damaged:
                 self.log(f"{self.file} cannot be read: the readers stay as they were. Repair it, or delete it to start again.")
-                return
-            self._name, self._extra = self._checked(data)
-        still = {self._reader(r).mark for r in self._extra}
+            self._damaged = True
+            return True
+        self._damaged = False
+        self._know(*self._checked(data))
+        return True
+
+    def _know(self, primary_name: str, extra: list[dict]) -> None:
+        self._name, self._extra = primary_name, extra
+        still = self._marks()
         for mark in [m for m in self._stores if m not in still]:
             del self._stores[mark]
 
@@ -291,12 +400,20 @@ class Readers:
         return text(data.get("primaryName")), out
 
     def _save(self, primary_name: str, extra: list[dict]) -> None:
-        self._refresh()
+        """Only inside _changing()."""
         if self._damaged:
             raise ReaderError(409, f"{FILE} in the server's data folder cannot be read. Repair it, or delete it to start again.")
-        self.data.mkdir(parents=True, exist_ok=True)
-        write_json(self.file, {"primaryName": primary_name, "readers": extra})
-        self._seen = ()  # read again now, also when the drive's clock is too coarse to tell two changes apart
+        for left in range(TRIES, -1, -1):
+            try:
+                write_json(self.file, {"primaryName": primary_name, "readers": extra}, private=True)
+                break
+            except PermissionError:  # Windows: somebody is reading it at this moment
+                if not left:
+                    raise ReaderError(503, f"{FILE} in the server's data folder cannot be written: another program has it open, "
+                                           "or the server may not write there.")
+                time.sleep(PAUSE)
+        self._know(primary_name, extra)  # what was written, also if it cannot be read back at this moment
+        self._seen = ()
         self._refresh()
 
     def _free_name(self, name, but: str | None = None) -> str:
@@ -414,7 +531,7 @@ def _arguments() -> argparse.ArgumentParser:
     rename.add_argument("reader", help=f"id or name; {PRIMARY} is the first reader")
     rename.add_argument("name")
     pair = does.add_parser("pair", help="what a reader types in the app, and the QR code")
-    pair.add_argument("reader", nargs="?", default=PRIMARY, help="id or name (the first reader without one)")
+    pair.add_argument("reader", nargs="?", help="id or name (the first reader without one)")
     rotate = does.add_parser("rotate", help="give a reader a new token; the old one stops working")
     rotate.add_argument("reader", help="id or name")
     remove = does.add_parser("remove", help="remove a reader: their token stops working")
@@ -445,7 +562,7 @@ def main(argv=None) -> int:
             print(f"Added {reader.name} (id {reader.id}).")
             _say_pair(reader, DATA, os.environ, port)
         elif args.do == "pair":
-            _say_pair(readers.find(args.reader), DATA, os.environ, port)
+            _say_pair(readers.get(PRIMARY) if args.reader is None else readers.find(args.reader), DATA, os.environ, port)
         elif args.do == "rename":
             reader = readers.rename(readers.find(args.reader).id, args.name)
             print(f"{reader.id} is now called {reader.name}." if reader.name else f"{reader.id} has no name now.")

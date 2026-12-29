@@ -221,6 +221,32 @@ class StopTest(unittest.TestCase):
         self.assertLess(took, 5)
 
 
+class SettingsTest(unittest.TestCase):
+    """A typing mistake in the settings ends the start with a sentence, before the app is loaded."""
+
+    def start(self, token_file: str | None = None, **settings) -> subprocess.CompletedProcess:
+        with tempfile.TemporaryDirectory(prefix="raccontami-settings-") as tmp:
+            env = {k: v for k, v in os.environ.items() if not k.startswith("RACCONTAMI_")}
+            env.update(RACCONTAMI_HOME=tmp, RACCONTAMI_HEADLESS="1", PYTHONIOENCODING="utf-8", **settings)
+            if token_file is not None:
+                (Path(tmp) / "server-data").mkdir()
+                (Path(tmp) / "server-data" / "token.txt").write_text(token_file, encoding="utf-8")
+            return subprocess.run([sys.executable, "-m", "raccontami_sync.serve"], cwd=REPO, env=env, capture_output=True, text=True,
+                                  encoding="utf-8", timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+    def assert_told(self, words: str, done: subprocess.CompletedProcess):
+        self.assertEqual((1, True, 1), (done.returncode, words in done.stderr, len(done.stderr.splitlines())), done.stderr)
+
+    def test_a_device_there_is_not(self):
+        self.assert_told("use one of auto, cuda, mps, cpu", self.start(RACCONTAMI_DEVICE="gpu"))
+
+    def test_an_empty_token_file(self):
+        self.assert_told("token.txt is empty", self.start(token_file=""))
+
+    def test_a_token_that_cannot_be_sent(self):
+        self.assert_told("RACCONTAMI_TOKEN", self.start(RACCONTAMI_TOKEN="caffè"))
+
+
 class RequestExitTest(unittest.TestCase):
     def test_a_server_started_by_uvicorn_itself_is_not_ours_to_stop(self):
         self.assertFalse(serve.request_exit())

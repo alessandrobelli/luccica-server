@@ -126,7 +126,7 @@ Every error is JSON with one field, a sentence to show the reader as it is:
 |---|---|
 | `400` | The request does not fit, or the server does not have the language. |
 | `401` | The token is missing or wrong, or its reader was removed or given a new one. |
-| `403` | Only the first reader, who runs the server, may do this: putting a job on hold and continuing it, for example. |
+| `403` | Only the first reader, who runs the server, may do this: continuing a job they put on hold, for example. |
 | `404` | Unknown job, part or file; or no position or notes for the book yet. |
 | `409` | Not now: a job that is not done yet, or a running sync asked to stop. |
 | `413` | Too large: over 4 GB for an audiobook, 16 MB for a book's notes, 64 MB for anything else. |

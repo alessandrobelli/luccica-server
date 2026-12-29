@@ -29,7 +29,7 @@ does not know.
 Errors are `{"detail": "<text>"}`. The app shows:
 
 - `401` as "The server refused the token", any other status as "Server error <status>: <detail>" (so also `403`, for what
-  only the [first reader](#readers) may do: of what the app uses, putting a job on hold and continuing it);
+  only the [first reader](#readers) may do: of what the app uses, continuing a job that the first reader put on hold);
 - for file downloads (`/audio`, `/v1/models/…`), its own text with the status;
 - nothing for a `404` from `GET /v1/positions/…`.
 
@@ -128,8 +128,8 @@ A job's id is a hash of its inputs: sending the same thing twice returns the exi
  "partial": {"release": 2, "audioSeconds": 1200.0, "toToken": 5321}}
 ```
 
-- `held`: kept on hold until continued from the server's page, or at its next start. Apps that do not know it
-  can show it as waiting.
+- `held`: kept on hold until it is [continued](#hold-and-continue), or until the server's next start. Apps that do not know
+  it can show it as waiting.
 - `partial` (narrations only): the latest part that can be downloaded.
 - `error`: the cause in plain words when the server knows it, otherwise a pointer to the server's page. The raw
   error is only in `GET /v1/jobs` and the log.
@@ -140,6 +140,26 @@ A job's id is a hash of its inputs: sending the same thing twice returns the exi
 `DELETE /v1/jobs/{id}` → stops a narration and deletes its files; also deletes a sync that is not running. A
 running sync is `409`: it ends by itself. A job another reader has sent too stays for them; the first reader deletes it for
 everybody with `?everyone=1`, as the server's page does (`403` for the others).
+
+#### Hold and continue
+
+`POST /v1/jobs/{id}/hold` → the job. Stops a waiting job or a running narration and keeps what it made. A narration that
+runs says `running` until its voice has stopped, within seconds. `409`: a running sync (it ends by itself), or a job that
+has ended.
+
+`POST /v1/jobs/{id}/continue` → the job, back in line: a held one, or a narration that failed with finished pieces. `409`
+when there is nothing to continue.
+
+The [first reader](#readers) can do both to every job. The others can to the jobs they sent (`404` for another one), with
+these limits:
+
+- hold is `409` while another reader waits for the same book, or when the first reader chose to turn the computer off after
+  it. `detail` says so;
+- continue is `403` when the first reader, or the server at its start, put the job on hold. A hold of the first reader
+  replaces one of theirs;
+- a hold ends when another reader sends the same book, which must not wait for somebody else's pause.
+
+`can` in [`GET /v1/jobs`](#the-servers-own-page) says which of the two would work now for who asks.
 
 ### Sync an audiobook
 
@@ -226,7 +246,8 @@ the user's `voices.json` gives a language.
 
 - `GET /v1/voices` → `{"gpu": "NVIDIA GeForce RTX 5080", "languages": {"en": {"default": "doc-male", "engine": "voxcpm2",
   "canDesign": true, "designModel": "VoxCPM2", "designEstimateSeconds": 45, "voices": [<voice>, ...]}, ...}}`.
-  With `engine` `qwen3`: `default` is `""`, `canDesign` false and `voices` empty.
+  With `engine` `qwen3`: `default` is `""`, `canDesign` false and `voices` empty. `canDesign` is false too on a server
+  without a graphics card, where a design would not end in time; its voices can still be chosen.
   - `gpu`: the graphics card's name, `null` without one.
   - `designModel`: the name of the voice model that designs, to show. `null` without `canDesign`. A server whose answer has
     no `designModel` at all is older: a design there takes no `description`, and a job has none of the live fields below.
@@ -242,7 +263,7 @@ the user's `voices.json` gives a language.
   and when none is clean ffmpeg's `afftdn` filter takes the noise out of the best one), at most 5 minutes, so wait that
   long for it. A phone may drop the request when its screen locks: use `design-jobs` below there. `lang` is the language
   of the sample it reads; every language gets the voice. `label` (at most 80 characters) is made from the other fields
-  when left out. `400`: a field does not fit, or the language has one voice only. `409`: VoxCPM2 is not installed, a job
+  when left out. `400`: a field does not fit, the language has one voice only, or there is no graphics card. `409`: VoxCPM2 is not installed, a job
   is running, or another voice is being designed. `500`: it could not be made.
 - `POST /v1/voices/design-jobs` with the same body → at once
   `{"id": "v0123456789abcdef", "state": "running", "voice": null, "error": null, "stage": null, "attempt": null,
@@ -476,13 +497,15 @@ sends its token, and the answers are about that reader. No route takes a reader'
 | Token | `token.txt` or `RACCONTAMI_TOKEN`, as always | their own, in `<data>/users.json` |
 | Library, positions, notes, groups | where they always were | their own, in `<data>/users/<id>/` |
 | Jobs | everybody's | those they sent; another one is `404`, as if it did not exist |
+| Name and device of a job two have sent | their own, else those of who sent it first | their own, never another reader's |
+| [Hold and continue](#hold-and-continue) | every job | those only they sent, and only their own holds |
 | `GET /v1/books` | their library and everybody's jobs | their library and the jobs they sent |
 | Voices, languages, models, queue | shared | shared |
 | Managing the server | yes | `403` |
 
 `403` is for: `/v1/readers`, `POST /v1/languages/{code}/add` and `/remove`, `/v1/gpu-share`, `/v1/hold`, `/v1/continue`,
-`/v1/jobs/{id}/hold`, `/continue` and `/power-off`, `/v1/power-off/cancel` and `/v1/server/stop`. An app that offers a
-pause shows the `detail` to the other readers: they can still delete a job they sent.
+`/v1/jobs/{id}/power-off`, `/v1/power-off/cancel` and `/v1/server/stop`; and for `/v1/jobs/{id}/continue` on a job the
+first reader put on hold.
 
 For the first reader:
 
@@ -496,7 +519,8 @@ For the first reader:
 - `DELETE /v1/readers/{id}` → `{"removed": "<id>", "dataDeleted"}`. The token stops working at once. The files stay unless
   `?deleteData=1` is given, and the jobs they sent stay either way. `400` for `primary`.
 
-`404` when there is no such reader. A reader:
+`404` when there is no such reader. `503` when another program is changing the readers at this moment, or keeps their file
+open: nothing was changed, try again. A reader:
 
 ```json
 {"id": "anna", "name": "Anna", "isPrimary": false, "createdAt": 1795600000000,
@@ -510,7 +534,8 @@ there can be no [pairing code](#pairing-code); `url` when the server does not kn
 `1` for a dark square, the margin included. `library` is null when the server keeps none.
 
 The same without the server running: `python -m raccontami_sync.readers`, with `list`, `add`, `rename`, `pair`, `rotate` and
-`remove` (README, [Several readers](../README.md#several-readers)). A running server sees the change at once.
+`remove` (README, [Several readers](../README.md#several-readers)). A running server sees the change at once. Each takes a
+reader's id or name; one that is the id of one reader and the name of another is refused.
 
 ## Phone models
 
@@ -525,7 +550,7 @@ The app does not need these.
 `GET /` → the page (no token: it asks for the token itself). It lists the books with notes (`GET /v1/notes`) and
 deletes them (`DELETE /v1/notes/<key>`). For the first reader it also manages the [readers](#readers).
 
-`GET /v1/jobs` → every job, with the raw `error`, plus `about` (what it is, in words), `holding` (a hold was asked
+`GET /v1/jobs` → every job, with the raw `error` (for the first reader; the others get the words of the job's own `error`), plus `about` (what it is, in words), `holding` (a hold was asked
 for and the voice is stopping), `powerOff` and `powerOffOnFail` (see `power-off` below), `can`: `{"hold": bool, "continue": bool, "delete": bool}`, and `details`: `title`,
 `device`, `lang` (its code), `language` (its name in English), `words`, `sent` and `lastWorked` (seconds since 1970)
 and, for narrations, `beginning`,
@@ -542,11 +567,7 @@ The routes below are `403` for all but the first reader, except `GET /v1/languag
 `POST /v1/server/stop` → `{"stopping": true}`: ends the server within seconds, as its icon does, and keeps unfinished work. A
 service or a container set to start again by itself comes back.
 
-`POST /v1/jobs/{id}/hold` → stops a waiting job or a running narration and keeps what it made. A running sync is
-`409`. The answer may still say `running` for a few seconds.
-
-`POST /v1/jobs/{id}/continue` → puts a held job, or a narration that failed with finished pieces, back in line.
-`409` when there is nothing to continue.
+Its buttons for one job use [hold and continue](#hold-and-continue), which every reader has.
 
 `POST /v1/jobs/{id}/power-off` with `{"on": true, "onFail": false}` → `{"on", "onFail"}`: turn the computer off when this
 job has finished, and with `onFail` also when it has failed (Windows only). It waits until nothing is running or queued,

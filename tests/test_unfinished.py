@@ -127,6 +127,25 @@ class UnfinishedTest(unittest.TestCase):
         u.write_label(d, {"a": 1}, None)
         self.assertIsNone(u.facts(d, "narrate")["title"])
 
+    def test_another_reader_does_not_rename_the_first_ones_job(self):
+        d, _ = self.job("n1", state="running", kind="narrate")
+        u.write_label(d, "Mine", "PC")
+        u.write_label(d, "Theirs", "Phone", "anna@1")
+        self.assertEqual(("Mine", "PC"), tuple(u.facts(d, "narrate")[k] for k in ("title", "device")))
+
+    def test_another_reader_is_told_their_own_name_only(self):
+        d, _ = self.job("n1", state="running", kind="narrate")
+        u.write_label(d, "Mine", "PC")
+        u.write_label(d, "Theirs", None, "anna@1")
+        seen = [u.facts_for(u.facts(d, "narrate"), u.labels(d), who) for who in ("anna@1", "bruno@2")]
+        self.assertEqual([("Theirs", None), (None, None)], [(f["title"], f["device"]) for f in seen])
+
+    def test_a_damaged_label_names_nobody(self):
+        d, _ = self.job("n1", state="running", kind="narrate")
+        (d / u.LABEL).write_text('{"title": 5, "bySender": {"anna@1": 7, "bruno@2": {"title": ["x"]}}}', encoding="utf-8")
+        f = u.facts(d, "narrate")
+        self.assertEqual([None] * 3, [f["title"], *(u.facts_for(f, u.labels(d), who)["title"] for who in ("anna@1", "bruno@2"))])
+
     def test_a_very_long_name_is_cut(self):
         d, _ = self.job("n1", state="running", kind="narrate")
         u.write_label(d, "x" * 5000, None)

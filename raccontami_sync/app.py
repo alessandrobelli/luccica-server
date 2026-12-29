@@ -45,6 +45,7 @@ twice returns the existing job (or its finished result) instead of redoing it.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import json
@@ -191,8 +192,10 @@ class JobState:
         self.kind = kind
         self.cancelled = False
         self.hold = False  # asked to stop and keep everything (the server's page): see hold_job
-        self.about = None  # what the job is, in words, for the server's page (worked out once)
-        self.facts: dict = {}  # the same, as separate facts (see unfinished.facts)
+        self.held_by: str | None = None  # the extra reader who put it on hold (Reader.mark); None: the first reader, or the server
+        self.halting = False  # its voice was told to stop because of a hold: see _narration_worker
+        self.facts: dict | None = None  # what the job is, for the server's page (unfinished.facts), worked out once
+        self.labels: dict[str, dict] = {}  # and what each reader calls it (unfinished.labels), read with them
         self.pieces_total = None  # narrations: how many pieces of audio, once planned
         self.pieces_done, self.counted_at = 0, -1e9  # and how many are made, counted now and then
         self.bytes, self.sized_at, self.sized_state = None, -1e9, None  # how much disk it takes, measured now and then
@@ -260,7 +263,7 @@ class JobState:
         with _saving:  # the page's choices are saved while a worker may be saving too
             write_json(self.dir / "status.json",
                        {"state": self.state, "stage": self.stage, "progress": self.progress, "error": self.error,
-                        "kind": self.kind, **power_off.to_status(self)})
+                        "kind": self.kind, **({"heldBy": self.held_by} if self.held_by else {}), **power_off.to_status(self)})
 
     def view(self):
         """The job as the phone sees it. A failure is said in words (unfinished.for_phone); the raw error
@@ -299,13 +302,23 @@ _sending = threading.Lock()
 
 def _sent(j: JobState, reader: Reader | None) -> None:
     """Notes that [reader] sent this job, also when it was here already: the same book is the same job. A server with
-    one reader writes nothing down (readers.senders)."""
+    one reader writes nothing down (readers.senders). A pause of another reader ends here: this one is waiting for it."""
     mark = reader.mark if reader else PRIMARY
     with _sending:
         if mark not in j.senders:
             j.senders = [*j.senders, mark]
         if j.senders != senders(j.dir):
             write_senders(j.dir, j.senders)
+        if j.held_by and j.held_by != mark:
+            put_back(j)
+
+
+def _label(j: JobState, given: dict, reader: Reader | None, known: dict | None = None) -> None:
+    """Keeps what [reader] calls the job and the device they sent it from: for people, not part of what the job is.
+    [known]: see unfinished.write_label."""
+    with _sending:
+        unfinished.write_label(j.dir, given.get("title"), given.get("device"), reader.mark if reader else PRIMARY, known)
+        j.facts = None
 
 
 def _others_want(j: JobState, reader: Reader | None) -> bool:
@@ -324,6 +337,25 @@ def _job_of(job_id: str, reader: Reader | None) -> JobState | None:
     """The job, when [reader] may see it: the first reader sees all, the others what they sent."""
     j = jobs.get(job_id)
     return j if j is None or reader is None or reader.is_primary or reader.mark in j.senders else None
+
+
+def _why_not_hold(j: JobState, reader: Reader | None) -> str | None:
+    """Why [reader] may not put the job on hold, in words for them, or None. The first reader always may."""
+    if reader is None or reader.is_primary:
+        return None
+    here = {r.mark for r in readers.all()}
+    if any(m != reader.mark and m in here for m in j.senders):
+        return "Somebody else on this server is waiting for this book too, so it goes on."
+    if j.power_off:
+        return "The first reader of this server is waiting for this book to end, so it goes on."
+    return None
+
+
+def _why_not_continue(j: JobState, reader: Reader | None) -> str | None:
+    """Why [reader] may not continue the job, or None: a hold of the first reader, or of the server, is not theirs to end."""
+    if reader is None or reader.is_primary or j.held_by or not (j.hold or j.state == unfinished.HELD):
+        return None
+    return "The first reader of this server put this on hold: only they can continue it."
 
 
 def _check_power_off() -> None:
@@ -391,6 +423,8 @@ def _load_existing():
         j.state, j.stage = s["state"], s.get("stage", s["state"])
         j.progress, j.error = float(s.get("progress") or 0.0), s.get("error")
         power_off.from_status(j, s)
+        if choice not in (unfinished.CONTINUE, unfinished.HOLD) and isinstance(s.get("heldBy"), str):
+            j.held_by = s["heldBy"]  # else the person at the server has decided since
         if choice == unfinished.CONTINUE:  # run again (narrations keep their pieces)
             j.state, j.stage, j.error = "queued", "queued", None
             if j.kind == "sync":
@@ -458,8 +492,13 @@ def _narration_worker():
                 continue
             if ONE_JOB and models.unload_whisper():
                 log("Whisper unloaded from the GPU to make room for the voice (RACCONTAMI_ONE_JOB)")
+            j.halting = False
             j.begin()
             log(f"{j.label()}: started (preparing the voice can take a few minutes the first time)")
+
+            def stop(j=j) -> bool:
+                j.halting = j.halting or j.hold  # stays, also when the hold is taken back while the voice stops
+                return j.cancelled or j.halting or stopping.is_set()
 
             def on_release(info, j=j):
                 j.partial = info
@@ -467,12 +506,13 @@ def _narration_worker():
 
             try:
                 res = narrate.run(models, j.dir, DATA, progress=lambda s, f: j.set_progress(s, f),
-                                  stop=lambda j=j: j.cancelled or j.hold or stopping.is_set(), on_release=on_release,
+                                  stop=stop, on_release=on_release,
                                   note=lambda msg, j=j: log(f"{j.label()}: {msg}"))
                 if j.cancelled:
                     raise InterruptedError("cancelled")
                 (j.dir / "result.json").write_text(json.dumps(res.to_json(), ensure_ascii=False), encoding="utf-8")
                 j.state, j.stage, j.progress, j.partial = "done", "done", 1.0, None
+                j.hold, j.held_by = False, None  # it ended before the hold took effect
                 log(f"{j.label()}: done, {hm(res.duration)} of audio in {hm(time.monotonic() - j.started)}"
                     + (f" ({res.stats['respoken']} pieces read again)" if res.stats.get("respoken") else ""))
             except Exception as e:  # noqa: BLE001
@@ -496,6 +536,12 @@ def _narration_worker():
                     log(f"{j.label()}: put on hold, its finished pieces are kept"
                         + ("; models unloaded from the GPU" if freed else ""))
                     _check_power_off()
+                    continue
+                if j.halting:  # continued while the voice was being stopped for the hold: back in line, not failed
+                    j.state, j.stage, j.error = "queued", "queued", None
+                    j.save()
+                    narrations.put(j.id)
+                    log(f"{j.label()}: continued before it was on hold; queued")
                     continue
                 traceback.print_exc()
                 j.state, j.error = "failed", f"{type(e).__name__}: {e}"
@@ -560,7 +606,7 @@ async def _lifespan(_app):
         try:
             if reader.library and (gone := reader.library.cleanup(UPLOAD_MAX_AGE_S)):
                 log(f"{gone} file(s) in the library that no story uses deleted" + ("" if reader.is_primary else f" ({reader.id})"))
-        except OSError as e:  # a drive that went away: the server starts, the library tries again at the next start
+        except (OSError, ReaderError) as e:  # a drive that went away: the server starts, the library tries again at the next start
             log(f"the library could not be cleaned up: {e}")
     threading.Thread(target=_worker, daemon=True).start()
     threading.Thread(target=_narration_worker, daemon=True).start()
@@ -785,11 +831,12 @@ def _job_from_file(tmp: Path, h, suffix: str, m: dict, lang: str, tokens: list[s
 
     if job_id in jobs and jobs[job_id].state != "failed" and not _outdated(jobs[job_id]):
         tmp.unlink()
+        _label(jobs[job_id], m, reader)
         _sent(jobs[job_id], reader)
         return jobs[job_id].view()
 
     j = JobState(job_id)
-    transcript = None
+    transcript, known = None, unfinished.labels(j.dir)
     if (j.dir / "transcript.json").exists():
         transcript = (j.dir / "transcript.json").read_text(encoding="utf-8")
     if j.dir.exists():
@@ -799,7 +846,7 @@ def _job_from_file(tmp: Path, h, suffix: str, m: dict, lang: str, tokens: list[s
         (j.dir / "transcript.json").write_text(transcript, encoding="utf-8")
     tmp.replace(j.dir / f"audio{suffix}")
     (j.dir / "meta.json").write_text(json.dumps({"lang": lang, "tokens": tokens, "silent": silent}, ensure_ascii=False), encoding="utf-8")
-    unfinished.write_label(j.dir, m.get("title"), m.get("device"))  # for people: not part of what the job is
+    _label(j, m, reader, known)
     _sent(j, reader)
     j.save()
     jobs[job_id] = j
@@ -894,16 +941,18 @@ def retext_job(job_id: str, body: dict = Body(...), reader: Asking = None):
 
     new_id = retext.job_id(source.dir, lang, tokens, silent)
     if new_id in jobs and jobs[new_id].state != "failed" and not _outdated(jobs[new_id]):
+        _label(jobs[new_id], body, reader)
         _sent(jobs[new_id], reader)
         return jobs[new_id].view()
     j = JobState(new_id)
+    known = unfinished.labels(j.dir)
     if j.dir.exists():
         shutil.rmtree(j.dir)
     try:
         audio = retext.prepare(source.dir, j.dir, lang, tokens, silent)
     except retext.Refused as e:
         raise HTTPException(status_code=409, detail=str(e))
-    unfinished.write_label(j.dir, body.get("title"), body.get("device"))
+    _label(j, body, reader, known)
     _sent(j, reader)
     j.save()
     jobs[new_id] = j
@@ -974,14 +1023,13 @@ def create_narration(body: dict = Body(...), reader: Asking = None):
     j = jobs.get(job_id)
     if j is not None and j.state != "failed":
         # the name can arrive later than the job: an app from before it sent one, updated since
-        unfinished.write_label(j.dir, body.get("title"), body.get("device"))
-        j.about = None
+        _label(j, body, reader)
         _sent(j, reader)
         return j.view()
     retry = j is not None
     j = JobState(job_id, "narrate")
     j.dir.mkdir(parents=True, exist_ok=True)  # a failed narration keeps its finished pieces
-    unfinished.write_label(j.dir, body.get("title"), body.get("device"))  # for people: not part of what the job is
+    _label(j, body, reader)
     _sent(j, reader)
     (j.dir / DELETED).unlink(missing_ok=True)  # sent again after being deleted: it is wanted again
     (j.dir / "meta.json").write_text(json.dumps({"lang": lang, "tokens": tokens, "paragraphs": paragraphs, "start": start, "silent": silent,
@@ -999,6 +1047,7 @@ def create_narration(body: dict = Body(...), reader: Asking = None):
 
 _designing = threading.Lock()  # one voice at a time: it takes the graphics card
 DESIGN_SECONDS = 5 * 60  # one that takes longer is stuck: a fast card needs up to three minutes, when no take is clean
+NO_CARD = "This server has no graphics card, and designing a voice needs one. Choose one of the voices it has."
 NO_SUCH_VOICE = "The server does not have this voice."
 DESIGN_FAILED = "The voice could not be made. Try again; the server's log says why."
 _design_jobs: dict[str, dict] = {}  # the voices designed in the background, by job, oldest first; gone with the server
@@ -1017,8 +1066,13 @@ def _design_language(lang) -> None:
         raise HTTPException(status_code=400, detail=f"This server reads {languages.name(lang)} with a voice model that has one voice only.")
 
 
+def _has_card() -> bool:
+    """Whether the voice model runs on a graphics card. On the processor a design does not end within DESIGN_SECONDS."""
+    return _gpu_hardware()["gpu"] is not None
+
+
 def _can_design(lang: str) -> bool:
-    return lang in languages.SAMPLE_TEXT and "voxcpm2" in narrate.installed_voices()
+    return _has_card() and lang in languages.SAMPLE_TEXT and "voxcpm2" in narrate.installed_voices()
 
 
 def _design_estimate(engine: str) -> int | None:
@@ -1217,9 +1271,12 @@ def _design_in_background(job_id: str, voice_id: str, wanted: dict, give_back) -
 
 
 def _design_wanted(body: dict) -> dict:
-    """The voice to design, checked; 400 when the body does not fit, 409 when this server cannot design one."""
+    """The voice to design, checked; 400 when the body does not fit or there is no graphics card, 409 when this server
+    does not have the voice model."""
     lang = body.get("lang")
     _design_language(lang)
+    if not _has_card():
+        raise HTTPException(status_code=400, detail=NO_CARD)
     fields = _design_fields(body)
     if not _can_design(lang):
         raise HTTPException(status_code=409, detail="This server cannot design voices: its installer adds the voice model VoxCPM2 "
@@ -1453,16 +1510,20 @@ SYNC_CANNOT_HOLD = ("a sync that is running cannot be put on hold: it has no pla
                     "It ends by itself, usually within minutes")
 
 
-def put_on_hold(j: JobState) -> str | None:
+def put_on_hold(j: JobState, by: str | None = None) -> str | None:
     """Stops working on a job and keeps everything it has made; returns why not, or None.
     A narration that is running stops within seconds (it still says "running" until it has); a job
-    that waits is taken out of the line. Used by the server's page and by its icon."""
+    that waits is taken out of the line. Used by the server's page and by its icon. [by]: the extra reader
+    who asks (Reader.mark). The first reader's hold (None) replaces an extra reader's, never the other way round."""
     if j.state == "queued":
+        j.held_by = by
         j.state, j.stage = unfinished.HELD, unfinished.HELD
         j.save()
         log(f"{j.label()}: put on hold while it waited")
         _check_power_off()  # cancels its own choice, or it was the last one waited for
     elif j.state == "running" and j.kind == "narrate":
+        if not j.hold or by is None:
+            j.held_by = by
         j.hold = True
         if j.power_off:  # cancelled at once, not when the voice has stopped
             power.choose(j, False, False)
@@ -1470,17 +1531,20 @@ def put_on_hold(j: JobState) -> str | None:
         return SYNC_CANNOT_HOLD
     elif j.state != unfinished.HELD:
         return f"this job is {j.state}: there is nothing to put on hold"
+    elif by is None and j.held_by:
+        j.held_by = None
+        j.save()
     return None
 
 
 def put_back(j: JobState) -> str | None:
     """Puts a job on hold, or a narration that stopped with finished pieces, back in line; returns why not, or None."""
     if j.state in ("queued", "running"):
-        j.hold = False  # asked to continue before the hold took effect
+        j.hold, j.held_by = False, None  # asked to continue before the hold took effect
         return None
     if not unfinished.can_continue(j.dir, {"state": j.state, "kind": j.kind}):
         return f"this job is {j.state}: there is nothing to continue"
-    j.state, j.stage, j.error = "queued", "queued", None
+    j.state, j.stage, j.error, j.held_by = "queued", "queued", None, None
     if j.kind == "sync":
         j.progress = 0.0
     j.save()
@@ -1491,8 +1555,9 @@ def put_back(j: JobState) -> str | None:
 
 def hold_everything() -> str | None:
     """Everything that can be put on hold is: first what waits (or the next in line would start the
-    moment the running one stops), then what runs. Returns what could not be, for the reader."""
-    for j in [x for x in list(jobs.values()) if x.state == "queued"]:
+    moment the running one stops), then what runs. What an extra reader has put on hold is on hold for the first one from
+    now on. Returns what could not be, for the reader."""
+    for j in [x for x in list(jobs.values()) if x.state in ("queued", unfinished.HELD)]:
         put_on_hold(j)
     refused = [put_on_hold(j) for j in list(jobs.values()) if j.state == "running"]
     return "A sync is still running: it cannot be put on hold, and ends by itself." if any(refused) else None
@@ -1600,28 +1665,36 @@ def _end_now() -> None:
     os._exit(0)
 
 
-@app.post("/v1/jobs/{job_id}/hold", dependencies=[Depends(admin_auth)], tags=["Server page"], summary="Put a job on hold",
-          responses=apidoc.answers(apidoc.Job, {404: "Unknown job", 409: "It cannot be put on hold now"}))
-def hold_job(job_id: str):
-    """Stops working on a job and keeps everything it has made (see put_on_hold). It stays on hold
-    until it is continued from the page, from the icon, or at the start of the server."""
-    j = jobs.get(job_id)
+@app.post("/v1/jobs/{job_id}/hold", dependencies=[Depends(auth)], tags=["Jobs"], summary="Put a job on hold",
+          responses=apidoc.answers(apidoc.Job, {404: "Unknown job, or another reader's",
+                                                409: "It cannot be put on hold now, or somebody else is waiting for it"}))
+def hold_job(job_id: str, reader: Asking = None):
+    """Stops working on a job and keeps everything it has made. It stays on hold until it is continued. The first reader
+    can hold every job; the others one they sent, unless another reader sent the same book too or the computer is to be
+    turned off after it."""
+    j = _job_of(job_id, reader)
     if j is None:
         raise HTTPException(status_code=404, detail="unknown job")
-    refusal = put_on_hold(j)
+    with _sending:  # nobody else sends the same book between the question and the hold
+        refusal = _why_not_hold(j, reader) or put_on_hold(j, reader.mark if reader and not reader.is_primary else None)
     if refusal:
         raise HTTPException(status_code=409, detail=refusal)
     return j.view()
 
 
-@app.post("/v1/jobs/{job_id}/continue", dependencies=[Depends(admin_auth)], tags=["Server page"], summary="Continue a job",
-          responses=apidoc.answers(apidoc.Job, {404: "Unknown job", 409: "There is nothing to continue"}))
-def continue_job(job_id: str):
-    """Puts a job that is on hold, or a narration that stopped with finished pieces, back in line."""
-    j = jobs.get(job_id)
+@app.post("/v1/jobs/{job_id}/continue", dependencies=[Depends(auth)], tags=["Jobs"], summary="Continue a job",
+          responses=apidoc.answers(apidoc.Job, {403: "The first reader, or the server, put it on hold: only the first reader continues it",
+                                                404: "Unknown job, or another reader's", 409: "There is nothing to continue"}))
+def continue_job(job_id: str, reader: Asking = None):
+    """Puts a job that is on hold, or a narration that stopped with finished pieces, back in line. The readers who are not
+    the first one can continue what they put on hold themselves."""
+    j = _job_of(job_id, reader)
     if j is None:
         raise HTTPException(status_code=404, detail="unknown job")
-    refusal = put_back(j)
+    with _sending:
+        if refusal := _why_not_continue(j, reader):
+            raise HTTPException(status_code=403, detail=refusal)
+        refusal = put_back(j)
     if refusal:
         raise HTTPException(status_code=409, detail=refusal)
     return j.view()
@@ -1809,11 +1882,14 @@ def add_language(code: str, body: dict = Body(default={})):
     return {"adding": code}
 
 
-def _facts(j: JobState) -> dict:
-    if j.about is None:  # read once: it takes the whole text of the book
-        j.facts = unfinished.facts(j.dir, j.kind)
-        j.about = unfinished.about(j.dir, j.kind, j.facts)
-    return j.facts
+def _facts(j: JobState, reader: Reader | None) -> dict:
+    """What the job is, for [reader]: only the first one sees what somebody else calls it and which device they have."""
+    known, by = j.facts, j.labels
+    if known is None:  # read once: it takes the whole text of the book
+        with _sending:  # a name that comes meanwhile (_label) is not missed
+            j.labels, j.facts = unfinished.labels(j.dir), unfinished.facts(j.dir, j.kind)
+            known, by = j.facts, j.labels
+    return known if reader is None or reader.is_primary else unfinished.facts_for(known, by, reader.mark)
 
 
 @app.get("/v1/jobs", dependencies=[Depends(auth)], tags=["Server page"], summary="Every job, with details for the page")
@@ -1825,7 +1901,8 @@ def list_jobs(reader: Asking = None):
     for j in list(jobs.values()):
         if _job_of(j.id, reader) is None:
             continue
-        details = dict(_facts(j))
+        details = dict(_facts(j, reader))
+        about = unfinished.about(j.dir, j.kind, details)
         if j.kind == "narrate":
             if j.pieces_total is None:
                 j.pieces_total = unfinished.pieces_total(j.dir)
@@ -1842,13 +1919,16 @@ def list_jobs(reader: Asking = None):
             j.bytes, j.sized_at, j.sized_state = unfinished.folder_bytes(j.dir), now, j.state
         details["bytes"] = j.bytes
         status = {"state": j.state, "kind": j.kind}
-        # the page shows the raw error under its details, and the cause in the reader's language
-        out.append({**j.view(), "error": j.error, "about": j.about, "details": details, "holding": j.hold,
+        # the page shows the raw error under its details, and the cause in the reader's language. The raw one can name the
+        # folders of this computer: it is for the person who runs it
+        error = j.error if reader is None or reader.is_primary else unfinished.for_phone(j.error)
+        out.append({**j.view(), "error": error, "about": about, "details": details, "holding": j.hold,
                     "powerOff": j.power_off, "powerOffOnFail": j.power_off_on_fail,
                     "errorHint": unfinished.explain(j.error) if j.state == "failed" else None,
                     "errorCause": unfinished.cause(j.error) if j.state == "failed" else None,
-                    "can": {"hold": j.state == "queued" or (j.state == "running" and j.kind == "narrate" and not j.hold),
-                            "continue": unfinished.can_continue(j.dir, status),
+                    "can": {"hold": (j.state == "queued" or (j.state == "running" and j.kind == "narrate" and not j.hold))
+                            and not _why_not_hold(j, reader),
+                            "continue": unfinished.can_continue(j.dir, status) and not _why_not_continue(j, reader),
                             "delete": unfinished.can_delete(status)}})
     order = {"running": 0, "queued": 1, unfinished.HELD: 2, "failed": 3, "done": 4}
     return sorted(out, key=lambda v: order.get(v["state"], 5))
@@ -1861,7 +1941,7 @@ def list_books(reader: Asking = None):
     their audio are one book: deleting it means deleting both (see books.py). Each reader sees their own library and
     the jobs they sent; the first reader every job, but not the others' libraries."""
     kept = reader.library if reader else library
-    done = [(j.id, j.kind, _facts(j), j.dir) for j in list(jobs.values()) if j.state == "done" and _job_of(j.id, reader)]
+    done = [(j.id, j.kind, _facts(j, reader), j.dir) for j in list(jobs.values()) if j.state == "done" and _job_of(j.id, reader)]
     found = books.shelf(kept.folders() if kept else [], done)
     return {"books": found, "bytes": sum(b["bytes"] for b in found)}
 
@@ -1873,7 +1953,7 @@ def page():
     from fastapi.responses import FileResponse
 
     return FileResponse(Path(__file__).with_name("page.html"), media_type="text/html; charset=utf-8",
-                        headers={"Cache-Control": "no-cache"})
+                        headers={"Cache-Control": "no-cache", "Content-Security-Policy": "frame-ancestors 'none'"})
 
 
 @app.get("/v1/jobs/{job_id}", dependencies=[Depends(auth)], tags=["Jobs"], summary="Follow a job",
@@ -2126,6 +2206,9 @@ def _reader_error(_request, e: ReaderError):
     return JSONResponse({"detail": str(e)}, status_code=e.status)
 
 
+READERS_BUSY = "Another program is changing the readers, or has their file open: try again"
+
+
 def _reader_view(reader: Reader) -> dict:
     """A reader for the server's page, with what their phone needs: it holds the token, so it is for the first reader only."""
     kept, url = reader.library, address.phone_url()
@@ -2141,12 +2224,17 @@ def _reader_view(reader: Reader) -> dict:
          responses=apidoc.answers(apidoc.ReaderList))
 def list_readers():
     """The first reader, then the others in the order they were added, each with what the app needs to connect."""
-    return {"readers": [_reader_view(r) for r in readers.all()], "warning": address.warning()}
+    found = []
+    for r in readers.all():
+        with contextlib.suppress(ReaderError):  # removed from the command line at this moment: not in the list, as if asked later
+            found.append(_reader_view(r))
+    return {"readers": found, "warning": address.warning()}
 
 
 @app.post("/v1/readers", dependencies=[Depends(admin_auth)], tags=["Readers"], summary="Add a reader",
           openapi_extra=apidoc.body(apidoc.ReaderName),
-          responses=apidoc.answers(apidoc.ReaderInfo, {400: "No name", 409: "The name is taken, or there are too many readers"}))
+          responses=apidoc.answers(apidoc.ReaderInfo, {400: "No name", 409: "The name is taken, or there are too many readers",
+                                                 503: READERS_BUSY}))
 def add_reader(body: dict = Body(...)):
     """Gives somebody a token of their own, with an empty library, no positions, notes or groups."""
     reader = readers.add(body.get("name"))
@@ -2156,7 +2244,8 @@ def add_reader(body: dict = Body(...)):
 
 @app.put("/v1/readers/{reader_id}", dependencies=[Depends(admin_auth)], tags=["Readers"], summary="Rename a reader",
          openapi_extra=apidoc.body(apidoc.ReaderName),
-         responses=apidoc.answers(apidoc.ReaderInfo, {400: "No name", 404: "Unknown reader", 409: "The name is taken"}))
+         responses=apidoc.answers(apidoc.ReaderInfo, {400: "No name", 404: "Unknown reader", 409: "The name is taken",
+                                                 503: READERS_BUSY}))
 def rename_reader(reader_id: str, body: dict = Body(...)):
     """`primary` is the first reader, whose name may also be empty: `/v1/health` then has no `reader`."""
     reader = readers.rename(reader_id, body.get("name"))
@@ -2165,7 +2254,8 @@ def rename_reader(reader_id: str, body: dict = Body(...)):
 
 
 @app.post("/v1/readers/{reader_id}/rotate", dependencies=[Depends(admin_auth)], tags=["Readers"], summary="Give a reader a new token",
-          responses=apidoc.answers(apidoc.ReaderInfo, {400: "The first reader's token is the server's own", 404: "Unknown reader"}))
+          responses=apidoc.answers(apidoc.ReaderInfo, {400: "The first reader's token is the server's own", 404: "Unknown reader",
+                                                 503: READERS_BUSY}))
 def rotate_reader(reader_id: str):
     """The old token stops working at once: their phones have to connect again. Their stories stay."""
     reader = readers.rotate(reader_id)
@@ -2174,7 +2264,8 @@ def rotate_reader(reader_id: str):
 
 
 @app.delete("/v1/readers/{reader_id}", dependencies=[Depends(admin_auth)], tags=["Readers"], summary="Remove a reader",
-            responses=apidoc.answers(apidoc.RemovedReader, {400: "The first reader cannot be removed", 404: "Unknown reader"}))
+            responses=apidoc.answers(apidoc.RemovedReader, {400: "The first reader cannot be removed", 404: "Unknown reader",
+                                                 503: READERS_BUSY}))
 def remove_reader(reader_id: str, deleteData: bool = False):  # noqa: N803  the name in the address
     """Their token stops working at once. Their library, positions, notes and groups stay on the server's drive unless
     `deleteData` is given; the jobs they sent stay either way, for the first reader to delete."""

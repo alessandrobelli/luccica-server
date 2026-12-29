@@ -62,9 +62,13 @@ class PublicUrlTest(unittest.TestCase):
 
     def test_what_a_phone_could_not_use_is_refused(self):
         for bad in ("books.example.com", "ftp://x", "https://", "https://x/books", "https://x:0", "https://x:70000", "https://x:", "https://a b",
-                    "https://me:pw@x", "https://x?y=1", "https://[::1]:8765", "https://a..b", "https://-x", "https://x.\nhttps://y"):
+                    "https://me:pw@x", "https://x?y=1", "https://[::1]:8765", "https://a..b", "https://-x", "https://x.\nhttps://y",
+                    "https://x\n/", "http\u017f://x", "https://boo\u212as.example", "https://x:\u0668", "https://" + "x" * 193):
             with self.subTest(bad), self.assertRaisesRegex(ValueError, "RACCONTAMI_PUBLIC_URL"):
                 self.of(bad)
+
+    def test_an_address_as_long_as_the_app_takes_is_taken(self):
+        self.assertEqual(200, len(self.of("https://" + "x" * 192)))
 
     def test_every_address_it_takes_fits_in_a_pairing_code(self):
         for url in ("https://books.example.com", "https://mybox.tail1234.ts.net:8765", "https://203.0.113.10:8765", "http://x"):
@@ -308,8 +312,12 @@ echo "RUN $(basename "$1") skip=${RACCONTAMI_SKIP_NARRATION:-}"
         self.assertEqual(2, self.install("--gpu").returncode)
 
     def test_an_address_that_does_not_fit_is_refused_before_anything_is_done(self):
-        for url in ("books.example.com", "https://x/books", ""):
+        for url in ("books.example.com", "https://x/books", "", "https://x:0", "https://x:65536", "https://a..b",
+                    "https://a.example\nhttps://b.example", "https://a.example\nRACCONTAMI_TLS=0"):
             self.assertEqual((2, False), (self.install("--public-url", url or "--").returncode, self.home.exists()))
+
+    def test_an_address_with_the_last_port_there_is_is_taken(self):
+        self.assertEqual(0, self.install("--cpu", "--public-url", "https://a.example:65535").returncode)
 
     def test_cpu_needs_no_graphics_card_and_no_voices(self):
         done = self.install("--cpu")

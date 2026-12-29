@@ -16,7 +16,8 @@ import sys
 from . import pairing
 
 PUBLIC = "RACCONTAMI_PUBLIC_URL"
-_PARTS = re.compile(r"^(https?)://([A-Za-z0-9](?:[A-Za-z0-9.\-]*[A-Za-z0-9])?)(?::(\d{1,5}))?$", re.I)
+_PARTS = re.compile(r"^(https?)://([A-Za-z0-9](?:[A-Za-z0-9.\-]*[A-Za-z0-9])?)(?::(\d{1,5}))?\Z", re.I | re.ASCII)
+MAX = 200  # characters: the app takes no longer address from a pairing code
 
 
 def own_port(argv=None, env=None) -> int:
@@ -64,7 +65,7 @@ def public_url(env=None) -> str | None:
     if not given:
         return None
     m = _PARTS.match(given)
-    if not m or ".." in m[2] or (m[3] and not 0 < int(m[3]) < 65536):
+    if not m or len(given) > MAX or ".." in m[2] or (m[3] and not 0 < int(m[3]) < 65536):
         raise ValueError(f"{PUBLIC}={given!r}: write https:// or http://, the server's name or address, and the port if there is "
                          "one, such as https://books.example.com or https://203.0.113.10:8765")
     return f"{m[1].lower()}://{m[2].lower()}" + (f":{int(m[3])}" if m[3] else "")

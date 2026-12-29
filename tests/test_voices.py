@@ -643,6 +643,12 @@ running = next(iter(server.jobs.values()))
 running.state = "running"
 out["busy_job"] = answer(phone.post("/v1/voices/design", json=SLIDERS))
 running.state = "queued"
+with mock.patch.object(server, "_gpu_hardware", lambda: {"gpu": None, "vramGb": None, "smCount": None, "computeCap": None}):
+    before = len(designs)
+    out["processor"] = {"list": phone.get("/v1/voices").json()["languages"]["en"], "design": answer(phone.post("/v1/voices/design", json=SLIDERS)),
+                        "job": answer(phone.post("/v1/voices/design-jobs", json=SLIDERS)), "started": len(designs) - before,
+                        "default": phone.put("/v1/voices/default", json={"lang": "en", "voice": "deep-male"}).status_code}
+    phone.put("/v1/voices/default", json={"lang": "en", "voice": ""})
 installed.clear()
 installed.add("qwen3")
 out["qwen"] = {"list": answer(phone.get("/v1/voices")), "design": answer(phone.post("/v1/voices/design", json=SLIDERS)),
@@ -730,6 +736,17 @@ class RoutesTest(unittest.TestCase):
 
     def test_a_designed_voice_is_offered_for_every_language(self):
         self.assertIn(self.out["designed"][1]["id"], self.out["in_health"])
+
+    def test_a_server_without_a_card_designs_no_voice_and_says_why(self):
+        found = self.out["processor"]
+        self.assertEqual((400, 400, True, 0), (found["design"][0], found["job"][0], "graphics card" in found["design"][1]["detail"], found["started"]))
+
+    def test_a_server_without_a_card_offers_no_design(self):
+        english = self.out["processor"]["list"]
+        self.assertEqual((False, None, None), (english["canDesign"], english["designModel"], english["designEstimateSeconds"]))
+
+    def test_a_server_without_a_card_still_has_voices_to_choose_from(self):
+        self.assertEqual((200, True), (self.out["processor"]["default"], len(self.out["processor"]["list"]["voices"]) > 1))
 
     def test_a_design_that_fails_is_500(self):
         self.assertEqual(500, self.out["failed"][0])

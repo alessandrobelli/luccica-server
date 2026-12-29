@@ -5,7 +5,13 @@ import contextlib
 import io
 import json
 import os
+import shutil
+import stat
+import subprocess
+import sys
 import tempfile
+import threading
+import unicodedata
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,6 +22,8 @@ from raccontami_sync.jsonfile import read_json, write_json
 from test_uploads import MISSING, run_in_a_home
 
 BOOK = "0123456789abcdef"
+REPO = Path(__file__).resolve().parents[1]
+WINDOWS = os.name == "nt"
 
 
 class InAFolder(unittest.TestCase):
@@ -90,6 +98,17 @@ class TokensTest(InAFolder):
             self.assertEqual((None, "anna"), (self.who(first), self.who(second)))
 
 
+    def test_two_changes_in_the_same_instant_are_both_seen_by_a_running_server(self):
+        self.readers.add("Anna")
+        running, real, frozen = self.open(), Path.stat, self.readers.file.stat()
+        with mock.patch.object(Path, "stat", autospec=True, side_effect=lambda p, **k: frozen if p == self.readers.file else real(p, **k)):
+            first = self.readers.rotate("anna").token
+            seen = [self.who(first, running)]
+            second = self.readers.rotate("anna").token
+            seen += [self.who(first, running), self.who(second, running)]
+        self.assertEqual(["anna", None, "anna"], seen)
+
+
 class PrimaryTest(InAFolder):
     def test_their_files_are_where_they_always_were(self):
         me = self.readers.get("primary")
@@ -125,6 +144,42 @@ class PrimaryTest(InAFolder):
     def test_a_first_start_makes_the_token_and_keeps_it(self):
         self.assertEqual(r.primary_token({}, self.data), r.primary_token({}, self.data))
 
+    def test_an_empty_token_file_is_refused(self):
+        self.data.mkdir()
+        (self.data / "token.txt").write_text(" \n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "token.txt is empty"):
+            r.primary_token({}, self.data)
+
+    def test_a_token_no_app_can_send_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "RACCONTAMI_TOKEN"):
+            r.primary_token({"RACCONTAMI_TOKEN": "caffè"}, self.data)
+
+    def test_a_token_file_in_another_encoding_is_refused_in_words(self):
+        self.data.mkdir()
+        (self.data / "token.txt").write_text("the-token", encoding="utf-16")  # what ">" of Windows PowerShell writes
+        with self.assertRaisesRegex(ValueError, "plain letters"):
+            r.primary_token({}, self.data)
+
+    def test_a_token_of_spaces_in_the_settings_is_none(self):
+        self.assertEqual(32, len(r.primary_token({"RACCONTAMI_TOKEN": "  "}, self.data)))
+
+
+@unittest.skipIf(WINDOWS, "Windows has no such rights: the folder's own apply")
+class RightsTest(InAFolder):
+    def mode(self, name: str) -> int:
+        return stat.S_IMODE((self.data / name).stat().st_mode)
+
+    def test_only_the_owner_reads_the_tokens(self):
+        r.primary_token({}, self.data)
+        self.readers.add("Anna")
+        self.assertEqual([0o600, 0o600], [self.mode("token.txt"), self.mode("users.json")])
+
+    def test_a_file_others_could_read_is_closed_at_the_next_change(self):
+        self.readers.add("Anna")
+        (self.data / "users.json").chmod(0o644)
+        self.readers.rotate("anna")
+        self.assertEqual(0o600, self.mode("users.json"))
+
 
 class NamesTest(InAFolder):
     def test_the_id_is_a_plain_folder_name(self):
@@ -148,6 +203,27 @@ class NamesTest(InAFolder):
     def test_two_readers_cannot_have_one_name(self):
         self.readers.add("Anna")
         self.refused(409, self.readers.add, "ANNA")
+
+    def test_a_name_typed_with_other_characters_is_the_same_name(self):
+        self.readers.add(unicodedata.normalize("NFC", "Zoë"))
+        self.refused(409, self.readers.add, unicodedata.normalize("NFD", "Zoë"))
+
+    def test_a_name_typed_with_other_characters_is_found(self):
+        self.readers.add(unicodedata.normalize("NFC", "Zoë"))
+        self.assertEqual("zoe", self.readers.find(unicodedata.normalize("NFD", "zoë")).id)
+
+    def bob_who_was_anna(self):
+        self.readers.add("Anna")
+        self.readers.rename("anna", "Bob")
+        self.readers.add("Anna")
+
+    def test_an_id_that_is_now_another_readers_name_is_refused(self):
+        self.bob_who_was_anna()
+        self.refused(409, self.readers.find, "anna")
+
+    def test_both_readers_are_still_found_by_what_is_only_theirs(self):
+        self.bob_who_was_anna()
+        self.assertEqual(["anna", "anna-2"], [self.readers.find(who).id for who in ("Bob", "anna-2")])
 
     def test_a_reader_can_be_renamed_to_their_own_name_written_otherwise(self):
         self.readers.add("Anna")
@@ -194,6 +270,32 @@ class FoldersTest(InAFolder):
             self.readers.add(name).positions.put(BOOK, 5, 1000, "phone")
         self.assertTrue(self.readers.remove("anna", delete_data=True))
         self.assertEqual(["bruno"], [f.name for f in (self.data / "users").iterdir()])
+
+    def test_a_request_on_its_way_does_not_bring_a_removed_readers_folder_back(self):
+        anna = self.readers.add("Anna")
+        self.readers.remove("anna", delete_data=True)
+        self.refused(401, lambda: anna.positions)
+        self.assertFalse((self.data / "users" / "anna").exists())
+
+    def test_a_removed_reader_does_not_get_the_files_of_the_next_one_with_their_id(self):
+        with mock.patch.object(r.time, "time", side_effect=[1.0, 2.0]):
+            old = self.readers.add("Anna")
+            self.readers.remove("anna", delete_data=True)
+            self.readers.add("Anna")
+        self.refused(401, lambda: old.positions)
+
+    def test_nobody_waits_while_the_files_are_deleted(self):
+        self.readers.add("Anna").positions.put(BOOK, 5, 1000, "phone")
+        answered = []
+
+        def slow(folder, **_):  # another thread asks meanwhile, as another reader's request does
+            t = threading.Thread(target=lambda: answered.append((self.who("the-server-token"), self.readers.add("Bruno").id)))
+            t.start()
+            t.join(5)
+
+        with mock.patch.object(shutil, "rmtree", side_effect=slow):
+            self.readers.remove("anna", delete_data=True)
+        self.assertEqual([("primary", "bruno")], answered)
 
     def test_a_new_reader_does_not_get_the_folder_of_a_removed_one(self):
         self.readers.add("Anna").positions.put(BOOK, 5, 1000, "phone")
@@ -254,6 +356,171 @@ class FileTest(InAFolder):
     def test_a_damaged_file_leaves_the_primary_reader_in(self):
         self.damage()
         self.assertEqual("primary", self.who("the-server-token", self.open()))
+
+
+    def unreadable(self, times: int):
+        """users.json open in another program, as Windows has it, at the next [times] looks."""
+        real, left = Path.read_text, [times]
+
+        def read(path, *args, **more):
+            if path == self.readers.file and left[0]:
+                left[0] -= 1
+                raise PermissionError(13, "in use")
+            return real(path, *args, **more)
+
+        return mock.patch.object(Path, "read_text", autospec=True, side_effect=read)
+
+    def test_a_file_in_use_locks_nobody_out(self):
+        token = self.readers.add("Anna").token
+        with self.unreadable(1):
+            self.assertEqual("anna", self.who(token))
+
+    def test_a_file_in_use_is_read_at_the_next_look(self):
+        running = self.open()
+        token = self.readers.add("Anna").token
+        with self.unreadable(1):
+            self.assertEqual([None, "anna"], [self.who(token, running), self.who(token, running)])
+
+    def test_a_change_waits_for_a_file_in_use(self):
+        self.readers.add("Anna")
+        fresh = self.open()
+        with self.unreadable(3):
+            fresh.add("Bruno")
+        self.assertEqual(["primary", "anna", "bruno"], [x.id for x in self.readers.all()])
+
+    def test_a_file_that_stays_in_use_is_not_written_over(self):
+        self.readers.add("Anna")
+        before = self.readers.file.read_bytes()
+        with self.unreadable(-1), mock.patch.object(r, "PAUSE", 0):
+            self.refused(503, self.open().add, "Bruno")
+        self.assertEqual(before, self.readers.file.read_bytes())
+
+    def test_a_new_token_is_given_also_when_the_file_cannot_be_read_back(self):
+        old = self.readers.add("Anna").token
+        real = r.write_json
+
+        def then_in_use(*args, **more):
+            real(*args, **more)
+            self.enterContext(self.unreadable(-1))
+
+        with mock.patch.object(r, "write_json", side_effect=then_in_use):
+            new = self.readers.rotate("anna").token
+        self.assertEqual((False, None, "anna"), (old == new, self.who(old), self.who(new)))
+
+    def test_a_write_waits_for_who_is_reading(self):
+        with mock.patch.object(r, "write_json", side_effect=[PermissionError, PermissionError, None]) as write:
+            self.readers.add("Anna")
+        self.assertEqual(3, write.call_count)
+
+    def test_a_list_that_is_no_list_of_readers_is_never_written_over(self):
+        self.readers.add("Anna")
+        self.readers.file.write_text("[]", encoding="utf-8")
+        self.refused(409, self.readers.add, "Bruno")
+
+    def test_looking_makes_no_file(self):
+        self.readers.all()
+        self.assertFalse(self.data.exists())
+
+
+# another program on the same data folder. It never goes through paths.py, which would find the real home folder
+_OTHER = """
+import sys
+from pathlib import Path
+from raccontami_sync.readers import Readers
+
+readers, does = Readers(Path(sys.argv[1]), "the-server-token", env={}), sys.argv[2]
+print("ready", flush=True)
+sys.stdin.readline()
+if does == "add":
+    for n in range(int(sys.argv[4])):
+        print(readers.add(f"{sys.argv[3]} {n}").token, flush=True)
+elif does == "rotate":  # the next one when it is told to
+    while True:
+        print(readers.rotate("anna").token, flush=True)
+        if not sys.stdin.readline():
+            break
+elif does == "rotate-fast":
+    for _ in range(int(sys.argv[3])):
+        readers.rotate("anna")
+elif does == "look":  # as a busy server does, until its input ends
+    import threading
+    threading.Thread(target=lambda: (sys.stdin.read(), setattr(readers, "over", True)), daemon=True).start()
+    fewest = 99
+    while not hasattr(readers, "over"):
+        fewest = min(fewest, len(readers.all()))
+    print(fewest, flush=True)
+"""
+
+
+class SeveralProgramsTest(InAFolder):
+    """The server and the command line change the same file: real programs, at the same time."""
+
+    def start(self, *what) -> subprocess.Popen:
+        p = subprocess.Popen([sys.executable, "-c", _OTHER, str(self.data), *map(str, what)], cwd=REPO, text=True, encoding="utf-8",
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self.addCleanup(p.communicate)
+        self.addCleanup(p.kill)
+        self.assertEqual("ready\n", p.stdout.readline())
+        return p
+
+    def go(self, p: subprocess.Popen) -> None:
+        p.stdin.write("\n")
+        p.stdin.flush()
+
+    def ended(self, p: subprocess.Popen) -> str:
+        out, err = p.communicate(timeout=50)
+        self.assertEqual((0, ""), (p.returncode, err))
+        return out
+
+    def test_no_reader_is_lost_when_several_add_at_once(self):
+        adding = [self.start("add", name, 12) for name in ("Anna", "Bruno", "Carla", "Dario", "Elena")]
+        for p in adding:
+            self.go(p)
+        given = {token for p in adding for token in self.ended(p).split()}
+        self.assertEqual((60, given), (len(given), {x.token for x in self.readers.all()[1:]}))
+
+    def test_an_old_token_never_works_after_a_new_one_was_given(self):
+        old = self.readers.add("Anna").token
+        watching = [self.start("look") for _ in range(2)]
+        rotating = self.start("rotate")
+        for p in (*watching, rotating):
+            self.go(p)
+        wrong = []
+        for n in range(120):
+            new = rotating.stdout.readline().strip()
+            seen = (self.who(old), self.who(new))
+            if seen != (None, "anna"):
+                wrong.append((n, seen))
+            old = new
+            self.go(rotating)
+        self.assertEqual([], wrong)
+        self.assertEqual(["2", "2"], [self.ended(p).strip() for p in watching])
+
+    def test_nobody_disappears_while_the_file_is_written(self):
+        self.readers.add("Anna")
+        rotating = self.start("rotate-fast", 200)
+        self.go(rotating)
+        fewest = 99
+        while rotating.poll() is None:
+            fewest = min(fewest, len(self.readers.all()))
+        self.ended(rotating)
+        self.assertEqual(2, fewest)
+
+    def test_a_change_waits_for_the_one_another_program_is_making(self):
+        self.data.mkdir()
+        adding = self.start("add", "Anna", 1)
+        with r._one_program(self.data):
+            self.go(adding)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                adding.wait(0.3)
+        self.ended(adding)
+        self.assertEqual(2, len(self.readers.all()))
+
+    def test_a_program_that_never_lets_go_is_not_waited_for_for_ever(self):
+        self.data.mkdir()
+        with r._one_program(self.data), mock.patch.object(r, "LOCK_TRIES", 2):
+            self.refused(503, self.readers.add, "Anna")
 
 
 class SendersTest(InAFolder):
@@ -318,6 +585,22 @@ class CommandLineTest(unittest.TestCase):
     def test_pair_without_a_name_is_for_the_first_reader(self):
         said = self.run_it("pair")[1]
         self.assertIn((self.data / "token.txt").read_text(encoding="utf-8"), said)
+
+    def test_a_reader_called_primary_does_not_hide_the_first_one(self):
+        self.run_it("add", "Primary")
+        self.assertIn((self.data / "token.txt").read_text(encoding="utf-8"), self.run_it("pair")[1])
+
+    def test_an_unclear_reader_is_not_removed(self):
+        for argv in (("add", "Anna"), ("rename", "anna", "Bob"), ("add", "Anna")):
+            self.run_it(*argv)
+        code, said = self.run_it("remove", "anna")
+        self.assertEqual((1, True, 2), (code, "anna-2" in said, len(read_json(self.data / "users.json")["readers"])))
+
+    def test_an_empty_token_file_is_told_in_a_sentence(self):
+        self.data.mkdir()
+        (self.data / "token.txt").write_text("", encoding="utf-8")
+        code, said = self.run_it("list")
+        self.assertEqual((1, 1), (code, said.count("\n")))
 
     def test_a_reader_is_found_by_name_or_id(self):
         self.run_it("add", "Anna B.")
@@ -429,12 +712,12 @@ out["one_reader_writes_nothing"] = not (server.JOBS / mine["id"] / "readers.json
 # what only the first reader may do
 ADMIN = [("GET", "/v1/readers"), ("POST", "/v1/readers"), ("PUT", "/v1/readers/bruno"), ("POST", "/v1/readers/bruno/rotate"),
          ("DELETE", "/v1/readers/bruno"), ("POST", "/v1/gpu-share"), ("POST", "/v1/languages/de/add"), ("POST", "/v1/languages/en/remove"),
-         ("POST", f"/v1/jobs/{mine['id']}/power-off"), ("POST", "/v1/power-off/cancel"), ("POST", f"/v1/jobs/{mine['id']}/hold"),
-         ("POST", f"/v1/jobs/{mine['id']}/continue"), ("POST", "/v1/hold"), ("POST", "/v1/continue"), ("POST", "/v1/server/stop")]
+         ("POST", f"/v1/jobs/{mine['id']}/power-off"), ("POST", "/v1/power-off/cancel"), ("POST", "/v1/hold"), ("POST", "/v1/continue"), ("POST", "/v1/server/stop")]
 body = {"name": "X", "share": 50, "on": True, "dryRun": True}
 with mock.patch.object(server, "stop_server") as stop:
     out["admin"] = {f"{m} {p.replace(mine['id'], 'ID')}": anna.request(m, p, json=body).status_code for m, p in ADMIN}
     out["stopped_by_anna"] = stop.call_count
+    out["others_hold"] = [anna.post(f"/v1/jobs/{mine['id']}/{do}").status_code for do in ("hold", "continue")]
     out["stop"] = [me.post("/v1/server/stop").json(), stop.call_count]
 out["admin_words"] = anna.post("/v1/hold").json()["detail"]
 OPEN = ["/v1/health", "/v1/jobs", "/v1/books", "/v1/voices", "/v1/languages", "/v1/positions", "/v1/notes", "/v1/groups", "/v1/library", "/v1/models"]
@@ -531,6 +814,9 @@ class RoutesTest(unittest.TestCase):
 
     def test_only_the_first_reader_manages_the_server(self):
         self.assertEqual({}, {route: status for route, status in self.out["admin"].items() if status != 403})
+
+    def test_a_job_of_the_first_reader_is_not_there_to_hold(self):
+        self.assertEqual([404, 404], self.out["others_hold"])
 
     def test_a_refused_stop_stops_nothing(self):
         self.assertEqual(0, self.out["stopped_by_anna"])

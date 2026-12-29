@@ -1402,10 +1402,10 @@
     "/v1/jobs/{job_id}/hold": {
       "post": {
         "tags": [
-          "Server page"
+          "Jobs"
         ],
         "summary": "Put a job on hold",
-        "description": "Stops working on a job and keeps everything it has made (see put_on_hold). It stays on hold\nuntil it is continued from the page, from the icon, or at the start of the server.",
+        "description": "Stops working on a job and keeps everything it has made. It stays on hold until it is continued. The first reader\ncan hold every job; the others one they sent, unless another reader sent the same book too or the computer is to be\nturned off after it.",
         "operationId": "hold_job",
         "parameters": [
           {
@@ -1430,7 +1430,7 @@
             }
           },
           "404": {
-            "description": "Unknown job",
+            "description": "Unknown job, or another reader's",
             "content": {
               "application/json": {
                 "schema": {
@@ -1440,7 +1440,7 @@
             }
           },
           "409": {
-            "description": "It cannot be put on hold now",
+            "description": "It cannot be put on hold now, or somebody else is waiting for it",
             "content": {
               "application/json": {
                 "schema": {
@@ -1458,16 +1458,6 @@
                 }
               }
             }
-          },
-          "403": {
-            "description": "The token is another reader's: this is for the server's first reader.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
           }
         }
       }
@@ -1475,10 +1465,10 @@
     "/v1/jobs/{job_id}/continue": {
       "post": {
         "tags": [
-          "Server page"
+          "Jobs"
         ],
         "summary": "Continue a job",
-        "description": "Puts a job that is on hold, or a narration that stopped with finished pieces, back in line.",
+        "description": "Puts a job that is on hold, or a narration that stopped with finished pieces, back in line. The readers who are not\nthe first one can continue what they put on hold themselves.",
         "operationId": "continue_job",
         "parameters": [
           {
@@ -1502,8 +1492,18 @@
               }
             }
           },
+          "403": {
+            "description": "The first reader, or the server, put it on hold: only the first reader continues it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "Unknown job",
+            "description": "Unknown job, or another reader's",
             "content": {
               "application/json": {
                 "schema": {
@@ -1524,16 +1524,6 @@
           },
           "401": {
             "description": "The token is missing or wrong (`bad token`).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The token is another reader's: this is for the server's first reader.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3282,6 +3272,16 @@
               }
             }
           },
+          "503": {
+            "description": "Another program is changing the readers, or has their file open: try again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -3395,6 +3395,16 @@
               }
             }
           },
+          "503": {
+            "description": "Another program is changing the readers, or has their file open: try again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -3496,6 +3506,16 @@
               }
             }
           },
+          "503": {
+            "description": "Another program is changing the readers, or has their file open: try again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -3571,6 +3591,16 @@
           },
           "404": {
             "description": "Unknown reader",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Another program is changing the readers, or has their file open: try again",
             "content": {
               "application/json": {
                 "schema": {
@@ -4018,7 +4048,7 @@
             "type": "string"
           },
           "canDesign": {
-            "description": "Whether `POST /v1/voices/design` and `POST /v1/voices/design-jobs` take this language.",
+            "description": "Whether `POST /v1/voices/design` and `POST /v1/voices/design-jobs` take this language. False on a server without a graphics card.",
             "type": "boolean"
           },
           "designModel": {
@@ -4610,7 +4640,7 @@
             "type": "string"
           },
           "state": {
-            "description": "`held`: the person at the server put it on hold. Treat a state you do not know as waiting.",
+            "description": "`held`: on hold, until somebody continues it. Treat a state you do not know as waiting.",
             "enum": [
               "queued",
               "running",

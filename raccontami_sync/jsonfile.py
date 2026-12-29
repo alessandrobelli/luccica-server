@@ -9,14 +9,42 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 from pathlib import Path
 
 
-def write_json(path: Path, data) -> None:
-    """Replaces [path] in one step: the old content stays until the new one is complete."""
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+def write_json(path: Path, data, private: bool = False) -> None:
+    """Replaces [path] in one step: the old content stays until the new one is complete. [private]: see write_text."""
+    write_text(path, json.dumps(data, ensure_ascii=False), private)
+
+
+def write_text(path: Path, text: str, private: bool = False) -> None:
+    """The same for a text. The temporary file has a name of its own, so two writers never share one. [private]: it
+    holds tokens, so only its owner may read it, from its first byte on (on Windows the folder's own rights apply)."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}-{secrets.token_hex(4)}.tmp")
+    try:
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600 if private else 0o666), "w", encoding="utf-8") as f:
+            if private:
+                give_to_owner(tmp)
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass  # why it was not written says more
+        raise
+
+
+def give_to_owner(file: Path) -> None:
+    """Made by root (sudo readers.sh), a file only its owner may read or write would be closed to the server, which
+    runs as somebody else: it goes to whoever the folder belongs to. Nothing to do for anybody else, or on Windows."""
+    if os.name != "nt" and os.geteuid() == 0:
+        try:
+            folder = file.parent.stat()
+            os.chown(file, folder.st_uid, folder.st_gid)
+        except OSError:
+            pass  # a container whose root may not: the server runs as the same one there
 
 
 def read_json(path: Path):

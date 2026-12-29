@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 
 from . import languages
+from .jsonfile import write_json
 
 CONTINUE, HOLD, DELETE, LEAVE = "continue", "hold", "delete", "leave"
 HELD = "held"  # the state of a job on hold, in status.json and for the phone
@@ -163,16 +164,47 @@ def can_delete(status: dict) -> bool:
 LABEL = "label.json"  # what the phone calls the story and which device sent it: for people, never for the work
 
 
-def write_label(job: Path, title, device) -> None:
-    """Keeps the story's name and the sending device beside the job. Both are optional and come from
-    the phone: kept short, and only as text."""
+FIRST = "primary"  # the first reader, as readers.PRIMARY (which imports nothing from here)
+
+
+def labels(job: Path) -> dict[str, dict]:
+    """What each reader who sent the job (Reader.mark) calls it and sent it from, who came first first. A label without
+    names of readers is the first reader's: there was nobody else, or it is from before there could be."""
+    kept = _read(job / LABEL)
+    by = kept.get("bySender")
+    if isinstance(by, dict):
+        return {sender: label for sender, label in by.items() if isinstance(label, dict)}
+    return {FIRST: kept} if kept else {}
+
+
+def write_label(job: Path, title, device, sender: str | None = None, known: dict[str, dict] | None = None) -> None:
+    """Keeps the story's name and the sending device beside the job, for the reader [sender] (the first one without).
+    Both are optional and come from the phone: kept short, and only as text. The same book is the same job, so another
+    reader's label stays as it is. [known]: the labels() of the job from before its folder was made again.
+
+    "title" and "device" at the top are for the person who runs the server: the first reader's, else those of who sent
+    it first."""
     label = {k: v.strip()[:200] for k, v in (("title", title), ("device", device)) if isinstance(v, str) and v.strip()}
-    if not label:
+    by = labels(job) if known is None else known
+    if label:
+        by = {**by, sender or FIRST: label}
+    if not by or (not label and known is None):
         return
+    top = by.get(FIRST) or next(iter(by.values()))
     try:
-        (job / LABEL).write_text(json.dumps(label, ensure_ascii=False), encoding="utf-8")
+        write_json(job / LABEL, {**top, **({"bySender": by} if by.keys() != {FIRST} else {})})
     except OSError:
         pass  # a name for the page is not worth failing a job for
+
+
+def _shown(label: dict) -> dict:
+    return {k: label.get(k) if isinstance(label.get(k), str) else None for k in ("title", "device")}
+
+
+def facts_for(known: dict, by: dict[str, dict], sender: str) -> dict:
+    """facts() as a reader who is not the first one may see them: with the name and the device they sent themselves,
+    never another reader's. [by]: labels()."""
+    return {**known, **_shown(by.get(sender, {}))}
 
 
 def _read(path: Path) -> dict:
@@ -189,8 +221,7 @@ def facts(job: Path, kind: str) -> dict:
     not at every look."""
     meta, label = _read(job / "meta.json"), _read(job / LABEL)
     tokens = meta.get("tokens") if isinstance(meta.get("tokens"), list) else []
-    out = {"title": label.get("title") if isinstance(label.get("title"), str) else None,
-           "device": label.get("device") if isinstance(label.get("device"), str) else None,
+    out = {**_shown(label),
            "lang": meta["lang"] if isinstance(meta.get("lang"), str) and meta["lang"] else None,
            "language": languages.name(meta.get("lang")) if meta.get("lang") else "unknown language",
            "words": len(tokens)}
