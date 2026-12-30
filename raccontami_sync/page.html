@@ -4,207 +4,444 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#f8f9fb">
 <title>Lùccica server</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23f8f9fb'/%3E%3Crect x='5' y='17' width='22' height='9' rx='2' fill='%23fbe27a'/%3E%3Ctext x='16' y='24' text-anchor='middle' font-family='Georgia,serif' font-size='22' font-weight='bold' fill='%231d4fbf'%3EL%3C/text%3E%3C/svg%3E">
+<script>
+"use strict";
+// Before anything is drawn, so a dark page does not flash white. Auto (nothing kept) follows the computer or the
+// phone, also when that changes while the page is open. The colours of both are in the style below.
+const THEME_KEY = "raccontami.theme", darkOutside = window.matchMedia("(prefers-color-scheme: dark)");
+function themeChoice() {
+  try { const kept = localStorage.getItem(THEME_KEY); return kept === "light" || kept === "dark" ? kept : "auto"; }
+  catch (e) { return "auto"; }  // private window
+}
+function applyTheme(choice) {
+  const dark = choice === "dark" || (choice === "auto" && darkOutside.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.querySelector('meta[name="theme-color"]').content = dark ? "#1c222b" : "#f8f9fb";
+}
+applyTheme(themeChoice());
+</script>
 <style>
   :root {
+    color-scheme: light;
     --page: #eef1f4; --surface: #f8f9fb; --line: #cfd5dd; --text: #1c2330; --muted: #5a6474;
-    --accent: #1d4fbf; --on-accent: #ffffff; --danger: #b3261e; --mark: #fbe27a; --track: #dde2e9;
+    --accent: #1d4fbf; --on-accent: #ffffff; --danger: #b3261e; --on-danger: #ffffff; --mark: #fbe27a; --track: #dde2e9;
+    --edge: #7b8696;  /* what must be seen to be used: the border of a field */
+    --tint: #e3eafa;  /* a wash of the accent behind accent-coloured text */
+    --shade: 0 12px 40px rgb(28 35 48 / .25);
+    --bar: 57px;      /* what stays at the top while the page is scrolled */
+    --serif: Georgia, "Times New Roman", serif;
   }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --page: #14181f; --surface: #1c222b; --line: #333c49; --text: #e6e9ee; --muted: #9aa4b2;
-      --accent: #8fb0ff; --on-accent: #0f1626; --danger: #ff8a80; --mark: #6b5a12; --track: #2a323d;
-    }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --page: #14181f; --surface: #1c222b; --line: #333c49; --text: #e6e9ee; --muted: #9aa4b2;
+    --accent: #8fb0ff; --on-accent: #0f1626; --danger: #ff8a80; --on-danger: #2a0b08; --mark: #6b5a12; --track: #2a323d;
+    --edge: #738093; --tint: #26324a; --shade: 0 12px 40px rgb(0 0 0 / .6);
   }
   * { box-sizing: border-box; }
+  html { scroll-padding-top: calc(var(--bar) + 16px); scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
   body { margin: 0; background: var(--page); color: var(--text);
          font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main { max-width: 760px; margin: 0 auto; padding: 28px 16px 48px; }
-  h1 { font: 700 30px/1.2 Georgia, "Times New Roman", serif; margin: 0 0 4px; }
-  h1 span { background: linear-gradient(transparent 55%, var(--mark) 55%); }
-  h2 { font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 32px 0 10px; }
+  [hidden] { display: none !important; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 32px; }
   p { margin: 0; }
+  a { color: var(--accent); }
   .muted { color: var(--muted); }
   .small { font-size: 14px; }
-  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin-bottom: 12px; }
+  .error { color: var(--danger); margin-top: 8px; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .note { max-width: 72ch; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  h2:focus { outline: none; }  /* focused by the page itself, for screen readers: not something to press */
+
+  /* the top: name, parts of the page, state. On a phone the name scrolls away and the parts stay */
+  .skip { position: absolute; left: 16px; top: -60px; z-index: 5; padding: 10px 16px; border-radius: 0 0 10px 10px;
+          background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .skip:focus { top: 0; }
+  header { position: sticky; top: 0; z-index: 3; background: var(--surface); border-bottom: 1px solid var(--line); }
+  .top { display: flex; align-items: center; gap: 28px; height: 56px; }
+  h1 { font: 700 21px/1.2 var(--serif); margin: 0; white-space: nowrap; }
+  h1 span { background: linear-gradient(transparent 55%, var(--mark) 55%); }
+  #nav { display: flex; gap: 2px; flex: 1; min-width: 0; }
+  #nav a { display: flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 12px; border-radius: 999px;
+           color: var(--muted); font-size: 15px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+  #nav a:hover { color: var(--text); }
+  #nav a[aria-current] { color: var(--accent); background: var(--tint); }
+  #nav .n { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; opacity: .9; }
+  #pill { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 14px; font-weight: 600; white-space: nowrap; }
+  #pill::before { content: ""; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--muted); }
+  #pill[data-is="ready"]::before { border-color: var(--accent); }
+  #pill[data-is="working"]::before { border-color: var(--accent); background: var(--accent); animation: glow 1.6s ease-in-out infinite; }
+  #pill[data-is="held"]::before { border: 0; border-inline: 3px solid var(--text); border-radius: 0; width: 10px; height: 11px; }
+  #pill[data-is="lost"] { color: var(--danger); }
+  #pill[data-is="lost"]::before { border-color: var(--danger); border-right-color: transparent; animation: turn 1s linear infinite; }
+  @keyframes glow { 50% { opacity: .35; } }
+  @keyframes turn { to { transform: rotate(1turn); } }
+
+  main.wrap { padding-top: 20px; padding-bottom: 24px; }
+  #intro { display: flex; align-items: center; justify-content: space-between; gap: 12px 32px; min-height: 40px; }
+  section { margin-top: 44px; }
+  #signin, #workPart { margin-top: 24px; }
+  .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 12px; min-height: 40px; }
+  h2 { font: 700 25px/1.25 var(--serif); margin: 0; }
+  h3 { font: 700 20px/1.3 var(--serif); margin: 0; overflow-wrap: anywhere; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px; margin-bottom: 12px; }
   .state { font-weight: 600; }
-  h3 { font: 700 20px/1.3 Georgia, "Times New Roman", serif; margin: 6px 0 2px; overflow-wrap: anywhere; }
-  .card .facts { margin: 4px 0 14px; font-size: 15px; }
-  .bar { height: 8px; background: var(--track); border-radius: 4px; overflow: hidden; margin: 10px 0 12px; }
-  .bar div { height: 100%; background: var(--accent); border-radius: 4px; transition: width .4s; }
-  button { font: inherit; font-weight: 600; border-radius: 999px; padding: 8px 18px; cursor: pointer;
+
+  /* what went wrong stays in view while the page is scrolled: the button pressed may be far down */
+  .notice { position: sticky; top: calc(var(--bar) + 8px); z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+            margin: 16px 0; padding: 10px 16px; border-radius: 10px; background: var(--surface); border: 1px solid var(--danger);
+            color: var(--danger); font-weight: 600; }
+  .notice button { flex: none; }
+  #powerNotice { position: static; flex-wrap: wrap; margin-top: 0; }
+
+  button { font: inherit; font-weight: 600; min-height: 40px; border-radius: 999px; padding: 6px 18px; cursor: pointer;
            border: 1px solid var(--line); background: transparent; color: var(--accent); }
+  button:hover { border-color: currentColor; }
   button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
   button.danger { color: var(--danger); }
-  button:disabled { opacity: .5; cursor: default; }
-  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  input { font: inherit; width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
-          background: var(--page); color: var(--text); }
+  button.primary.danger { background: var(--danger); color: var(--on-danger); border-color: var(--danger); }
+  button:disabled, button[aria-disabled="true"] { opacity: .5; cursor: default; }
+  input, textarea { font: inherit; width: 100%; min-height: 44px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--edge);
+                    background: var(--page); color: var(--text); }
+  textarea { display: block; resize: vertical; }
+  ::placeholder { color: var(--muted); opacity: 1; }
   label { display: block; font-weight: 600; margin-bottom: 6px; }
-  .error { color: var(--danger); margin-top: 8px; }
-  /* what went wrong stays in view while the page is scrolled: the button pressed may be far down */
-  .notice { position: sticky; top: 8px; z-index: 1; margin-top: 16px; padding: 10px 14px; border-radius: 10px;
-            background: var(--surface); border: 1px solid var(--danger); color: var(--danger); font-weight: 600; }
-  #powerNotice { position: static; margin: 0 0 12px; }
-  .stale { opacity: .55; }
-  .facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 16px; }
+  .check { display: flex; gap: 10px; align-items: center; font-weight: 400; margin: 6px 0 0; min-height: 32px; cursor: pointer; }
+  .check input { width: 18px; height: 18px; min-height: 0; flex: none; margin: 0; accent-color: var(--accent); }
+  .check.sub { margin-left: 28px; }
+
+  /* one of a few: the share of the graphics card, the theme, the language of the page */
+  .pick { display: flex; padding: 3px; gap: 2px; border-radius: 999px; background: var(--track); }
+  .pick button { flex: 1 1 auto; min-height: 34px; padding: 3px 13px; border: 0; color: var(--text); font-size: 14px; white-space: nowrap; }
+  .pick button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+
+  /* the work: the jobs, and beside them how much of the computer they may take */
+  .stale { opacity: .6; }
+  .beside { display: flex; align-items: flex-start; gap: 20px; }
+  #jobsBox { flex: 1 1 0; min-width: 0; }
+  #shareCard { flex: 0 0 316px; }
+  #shareCard h3 { font: 600 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin-bottom: 10px; }
+  .badge { font-size: 14px; font-weight: 600; line-height: 1.35; padding: 4px 11px; border-radius: 12px; background: var(--track); color: var(--text); }
+  .badge.running { background: var(--tint); color: var(--accent); }
+  .badge.held { background: var(--mark); }
+  .badge.failed { background: transparent; color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+  .job-main { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 6px 24px; margin: 12px 0 14px; }
+  .job-main > div:first-child { flex: 1 1 260px; min-width: 0; }
+  .numbers { display: flex; align-items: baseline; gap: 10px; }
+  .numbers span:empty { display: none; }
+  .pct { font-size: 26px; line-height: 1.15; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .bar { height: 8px; background: var(--track); border-radius: 4px; overflow: hidden; }
+  .bar div { height: 100%; background: var(--accent); border-radius: 4px; transition: width .4s; }
+  .job .bar { margin: -2px 0 16px; }
+  .job.held .bar div, .job.failed .bar div { background: var(--muted); }
+  .why { margin: 0 0 12px; }
+  .hint { margin: 0 0 14px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--page); }
+  .job .row + .why { margin: 10px 0 0; }
+  .empty { padding: 32px 28px; }
+  .empty p { margin-top: 6px; max-width: 58ch; }
+
+  .facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 20px; margin: 0; font-size: 15px; }
   .facts dt { color: var(--muted); }
   .facts dd { margin: 0; overflow-wrap: anywhere; }
   /* a job's facts fold away on a phone, so its state and its buttons fit on one screen */
-  details.more summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: 15px; padding: 8px 0; width: max-content; }
-  details.more summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
-  details.more .facts { margin: 4px 0 4px; }
-  .card .row + details.more, .card .why + details.more { margin-top: 6px; }
+  details.more summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: 15px; padding: 8px 0; width: max-content; max-width: 100%; }
+  details.more summary:focus-visible { border-radius: 4px; }
+  .job details.more { margin: 8px 0 -8px; }
+  .job details.more .facts { margin: 4px 0 12px; }
+
+  /* books, notes and languages: a line each */
+  .list { list-style: none; margin: 0; padding: 0; }
+  .list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 20px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .list > li > div:first-child { overflow-wrap: anywhere; }
+  .books > li { grid-template-columns: minmax(0, 1fr) 170px auto; }
+  .space { display: flex; align-items: center; gap: 10px; font-size: 14px; font-variant-numeric: tabular-nums; }
+  .space span { flex: 0 0 62px; text-align: right; }
+  .space .bar { flex: 1; height: 6px; }
+  .find { margin: 16px 0; }
+  .find input { max-width: 380px; }
+  .find p { margin-top: 8px; }
+  .find p:empty { display: none; }
+  .meter { margin: 14px 0 10px; }
+  .meter .bar { height: 12px; border-radius: 6px; }
+  .meter .bar div { min-width: 6px; border-radius: 6px; }
+  .meter .row { justify-content: space-between; margin-top: 6px; font-size: 14px; }
+  .meter .low { color: var(--danger); font-weight: 600; }
+  #booksMore { margin-top: 4px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); column-gap: 40px; }
+  #langInstalled { margin-top: 14px; }
+  #langInstalled:last-child { margin-bottom: -8px; }
+
   /* the way to add a language looks like the button it is, not like more details */
-  #langInstalled { margin-top: 12px; }
-  #languages:focus { outline: none; }  /* focused by the page itself, for screen readers: not something to press */
-  details.add { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
-  details.add summary { background: var(--accent); color: var(--on-accent); border-radius: 999px; padding: 8px 18px; font-size: 16px; }
-  details.add summary:focus-visible { border-radius: 999px; }
-  details.add h3 { margin-top: 18px; }
-  details.add .muted.small { margin-bottom: 8px; }
-  .why { margin: 0 0 10px; }
-  .hint { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--page); }
-  .check { display: flex; gap: 8px; align-items: center; font-weight: 400; margin: 10px 0 0; }
-  .check input { width: auto; }
-  .check.sub { margin-left: 26px; }
-  .done-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 0;
-              border-top: 1px solid var(--line); }
-  .done-row div { min-width: 0; overflow-wrap: anywhere; }
-  .done-row button { flex: none; }
+  details.add { margin-top: 4px; padding-top: 16px; border-top: 1px solid var(--line); }
+  details.add > summary { display: flex; align-items: center; min-height: 40px; background: var(--accent); color: var(--on-accent); border-radius: 999px;
+                          padding: 6px 18px; font-size: 16px; list-style: none; }
+  details.add > summary::-webkit-details-marker { display: none; }
+  details.add > summary:focus-visible { border-radius: 999px; }
+  details.add h3 { margin-top: 22px; font-size: 18px; }
+  details.add .muted.small { margin: 2px 0 10px; }
+
   /* the readers: what a phone needs, beside its QR code, which is dark on white in a dark page too */
-  .reader { border-top: 1px solid var(--line); padding: 12px 0; }
-  .reader > .row { justify-content: space-between; align-items: flex-start; }
-  .reader > .row > div:first-child { min-width: 0; overflow-wrap: anywhere; flex: 1 1 180px; }
-  .pair { display: flex; flex-wrap: wrap; gap: 14px 20px; margin-top: 6px; }
-  .pair svg { width: 220px; height: 220px; flex: none; border-radius: 10px; background: #fff; }
-  .pair .fields { flex: 1 1 260px; min-width: 0; }
-  .field { margin-bottom: 10px; }
+  .reader { border-top: 1px solid var(--line); padding: 16px 0 10px; }
+  .reader > .row { justify-content: space-between; align-items: center; gap: 8px 20px; }
+  .reader > .row > div:first-child { min-width: 0; overflow-wrap: anywhere; flex: 1 1 200px; }
+  .pair { display: flex; flex-wrap: wrap; gap: 20px 28px; margin: 14px 0 8px; padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--page); }
+  .pair svg { width: 232px; height: 232px; flex: none; border-radius: 8px; background: #fff; }
+  .pair .fields { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 16px; }
+  .field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 16px; }
+  .field .muted { grid-column: 1 / -1; }
   .field code { font: 15px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; user-select: all; }
-  .field button { padding: 3px 12px; font-size: 14px; }
-  #readerForm { border-top: 1px solid var(--line); padding-top: 14px; }
-  #readerForm .row { flex-wrap: nowrap; }
-  #readerForm button { flex: none; }
-  @media (prefers-reduced-motion: reduce) { .bar div { transition: none; } }
-  .langs { margin-top: 28px; display: flex; flex-wrap: wrap; gap: 6px; }
-  .langs button { border: 0; padding: 6px 10px; font-weight: 400; color: var(--muted); }
-  .langs button[aria-current] { color: var(--text); font-weight: 600; text-decoration: underline; }
-  a { color: var(--accent); }
-  [hidden] { display: none !important; }
+  .field button { min-width: 104px; }
+  .field button.done { background: var(--tint); }
+  #readerForm { border-top: 1px solid var(--line); padding-top: 18px; }
+  #readerForm .row { flex-wrap: nowrap; max-width: 520px; }
+  #readerForm button { flex: none; min-height: 44px; }
+  #signin .card { max-width: 560px; }
+
+  dialog { width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 24px; border: 1px solid var(--line); border-radius: 16px;
+           background: var(--surface); color: var(--text); box-shadow: var(--shade); }
+  dialog::backdrop { background: rgb(15 20 30 / .55); }
+  dialog h2 { font-size: 21px; overflow-wrap: anywhere; }
+  #askText { margin-top: 10px; white-space: pre-line; overflow-wrap: anywhere; }
+  #askText:empty { display: none; }
+  #askField { margin-top: 14px; }
+  #askChecks .check { align-items: flex-start; margin-top: 14px; }
+  #askChecks input { margin-top: 3px; }
+  dialog .row { justify-content: flex-end; margin-top: 24px; }
+
+  footer.wrap { padding-bottom: 48px; }
+  #prefs { display: flex; flex-wrap: wrap; gap: 12px 16px; flex: none; }
+  #prefs [aria-pressed="true"] { background: var(--surface); color: var(--accent); box-shadow: 0 0 0 1px var(--edge); }  /* quieter than the work */
+
+  @media (max-width: 959px) {
+    .wrap { padding: 0 16px; }
+    header { top: -52px; }
+    .top { flex-wrap: wrap; height: auto; gap: 0 12px; }
+    h1, #pill { height: 52px; display: flex; align-items: center; white-space: pre; }
+    #nav { order: 3; flex: 0 0 calc(100% + 32px); margin: 0 -16px; padding: 6px 16px; overflow-x: auto; scrollbar-width: none; }
+    #nav::-webkit-scrollbar { display: none; }
+    #nav a { flex: none; }
+    .beside { flex-direction: column; gap: 0; }
+    #jobsBox, #shareCard { flex: none; width: 100%; }
+    footer.wrap { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 20px; }
+  }
+  @media (max-width: 600px) {
+    main.wrap { padding-top: 14px; }
+    section { margin-top: 36px; }
+    .card { padding: 16px; }
+    .books > li { grid-template-columns: minmax(0, 1fr) auto; }
+    .books > li > .space { grid-area: 2 / 1; }
+    .books > li > .space span { flex: none; text-align: left; }
+    .books > li > .space .bar { max-width: 110px; }
+    .books > li > button { grid-area: 1 / 2 / 3 / 3; }
+    .facts { gap: 4px 14px; }
+    .reader > .row button { padding: 6px 14px; }
+    .pair { padding: 16px; justify-content: center; }
+    #prefs { flex-direction: column; }
+    dialog .row button { flex: 1 1 auto; }
+  }
+  @media (max-width: 959px), (pointer: coarse) {
+    button, details.add > summary { min-height: 44px; }
+    .pick button, #nav a { min-height: 44px; }
+    details.more:not(.add) summary { padding: 10px 0; min-height: 44px; }
+    .check { min-height: 44px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before { transition: none !important; animation: none !important; }
+  }
 </style>
 </head>
 <body>
-<main>
-  <h1><span>Lùccica</span><b id="titleRest" data-t="titleRest" style="font-weight:inherit"> server</b></h1>
-  <p class="muted" id="subtitle" data-t="subtitleDefault">What this computer is working on for your phone.</p>
-  <p class="notice" id="notice" role="status" hidden></p>
+<a class="skip" id="skip" href="#main" data-t="skip">Skip to the content</a>
+<header>
+  <div class="wrap top">
+    <h1><span>Lùccica</span><b id="titleRest" data-t="titleRest"> server</b></h1>
+    <nav id="nav" data-t-label="navLabel" hidden>
+      <a href="#workHead" data-part="workPart"><span data-t="work">Work</span><span class="n" hidden></span></a>
+      <a href="#booksHead" data-part="booksPart" hidden><span data-t="navBooks">Books</span><span class="n" hidden></span></a>
+      <a href="#notesHead" data-part="notesPart" hidden><span data-t="notesHead">Notes</span><span class="n" hidden></span></a>
+      <a href="#languages" data-part="langPart" hidden><span data-t="languagesHead">Languages</span><span class="n" hidden></span></a>
+      <a href="#readersHead" data-part="readersPart" hidden><span data-t="readersHead">Readers</span><span class="n" hidden></span></a>
+      <a href="#serverHead" data-part="serverPart"><span data-t="thisServer">Server</span></a>
+    </nav>
+    <p id="pill" role="status" hidden></p>
+  </div>
+</header>
 
-  <section id="signin" hidden>
-    <h2 data-t="tokenHead">Token</h2>
+<main class="wrap" id="main" tabindex="-1">
+  <div id="intro"><p class="muted" id="subtitle" data-t="subtitleDefault">What this computer is working on for your devices.</p></div>
+  <div class="notice" id="notice" hidden>
+    <p id="noticeText" role="status"></p>
+    <button id="noticeClose" type="button" data-t="close">Close</button>
+  </div>
+
+  <section id="signin" aria-labelledby="signinHead" hidden>
+    <div class="head"><h2 id="signinHead" data-t="tokenHead">Token</h2></div>
     <div class="card">
       <form id="tokenForm">
         <label for="token" data-t="tokenLabel">The server's token</label>
         <input id="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required
                aria-describedby="tokenHelp tokenError">
-        <label class="check"><input id="showToken" type="checkbox"> <span data-t="showTyped">Show what I type</span></label>
-        <p class="muted small" id="tokenHelp" style="margin-top:8px" data-t="tokenHelp">Shown in the server's window when it starts.</p>
         <p class="error" id="tokenError" role="alert" hidden></p>
-        <div class="row" style="margin-top:14px"><button class="primary" type="submit" data-t="open">Open</button></div>
+        <label class="check"><input id="showToken" type="checkbox"> <span data-t="showTyped">Show what I type</span></label>
+        <div class="row" style="margin:14px 0 18px"><button class="primary" type="submit" data-t="open">Open</button></div>
+        <p class="muted small" id="tokenHelp" data-t="tokenHelp">Shown in the server's window when it starts.</p>
       </form>
     </div>
   </section>
 
-  <section id="content" hidden>
-    <h2 id="workHead" tabindex="-1" data-t="work">Work</h2>
+  <div id="content" hidden>
     <div id="work">
-      <div class="notice" id="powerNotice" role="alert" hidden>
-        <p data-t="powerPending">This computer is about to turn off.</p>
-        <div class="row" style="margin-top:8px"><button id="powerCancel" type="button" data-t="powerCancel">Cancel the shutdown</button></div>
-      </div>
-      <div class="card" id="shareCard">
-        <div class="row">
-          <span class="state" style="margin-right:6px" data-t="shareTitle">Graphics card</span>
-          <button type="button" data-share="100" data-t="shareFull">Full speed</button>
-          <button type="button" data-share="50" data-t="shareHalf">Half</button>
-          <button type="button" data-share="25" data-t="shareQuarter">A quarter</button>
-          <span class="muted small" id="shareOther" hidden></span>
+      <section id="workPart" aria-labelledby="workHead">
+        <div class="head">
+          <h2 id="workHead" tabindex="-1" data-t="work">Work</h2>
+          <div class="row" id="all" hidden>
+            <button id="holdAll" type="button" data-t="holdAll">Put everything on hold</button>
+            <button id="continueAll" type="button" data-t="continueAll">Continue what is on hold</button>
+          </div>
         </div>
-        <p class="muted small" style="margin-top:8px" data-t="shareNote">Less leaves the computer usable while it works.</p>
-      </div>
-      <div class="row" id="all" style="margin-bottom:12px" hidden>
-        <button id="holdAll" type="button" data-t="holdAll">Put everything on hold</button>
-        <button id="continueAll" type="button" data-t="continueAll">Continue what is on hold</button>
-      </div>
-      <div id="jobs"></div>
-      <p class="muted" id="none" hidden data-t="none">Nothing to do.</p>
-
-      <h2 id="booksHead" hidden data-t="booksHead">Books on this computer</h2>
-      <div class="card" id="booksCard" hidden>
-        <p id="booksSummary"></p>
-        <p class="muted small" style="margin-top:6px" data-t="booksNote">A phone has its own copy of a story once it has downloaded it.</p>
-        <div class="row" id="booksAll" style="margin-top:10px" hidden><button id="deleteBooks" class="danger" type="button">Delete all</button></div>
-        <details class="more" id="booksMore" open><summary data-t="bookList">The list</summary><div id="books"></div></details>
-      </div>
-
-      <h2 id="notesHead" tabindex="-1" hidden data-t="notesHead">Notes</h2>
-      <div class="card" id="notesCard" hidden>
-        <p class="muted small" style="margin-bottom:8px" data-t="notesNote">Notes made in books on your phones, kept here for your other devices.</p>
-        <div id="notes"></div>
-      </div>
-    </div>
-
-    <h2 id="languages" tabindex="-1" data-t="languagesHead">Languages</h2>
-    <div class="card" id="langCard">
-      <p data-t="langNote">These languages appear in the phone app. Is one missing? Add it here.</p>
-      <p id="langStatus" role="status" style="margin-top:8px" hidden></p>
-      <div id="langInstalled"></div>
-      <details class="more add" id="langMore" hidden><summary data-t="langMore">Add a language</summary>
-        <div id="langHere">
-          <h3 data-t="langHereHead">Add right here</h3>
-          <p class="muted small" data-t="langHereNote">Press Add and wait.</p>
-          <div id="langHereList"></div>
+        <div class="notice" id="powerNotice" role="alert" hidden>
+          <p data-t="powerPending">This computer is about to turn off.</p>
+          <button id="powerCancel" class="primary danger" type="button" data-t="powerCancel">Cancel the shutdown</button>
         </div>
-        <div id="langInstaller">
-          <h3 data-t="langInstallerHead">Add with the installer</h3>
-          <p class="muted small"><span data-t="langInstallerNote">These need a new voice, which only the installer can download.</span>
-            <a id="langInstallerHow" href="https://github.com/alessandrobelli/luccica-server#adding-and-removing-languages" target="_blank" rel="noopener noreferrer" data-t="langInstallerHow">Where to find the installer</a></p>
-          <div id="langInstallerList"></div>
+        <div class="beside">
+          <div id="jobsBox">
+            <div id="jobs"></div>
+            <div class="card empty" id="none" hidden><h3 data-t="noneHead">Nothing to do</h3><p class="muted" data-t="none">Send a story from the app.</p></div>
+          </div>
+          <div class="card" id="shareCard" role="group" aria-labelledby="shareHead" hidden>
+            <h3 id="shareHead" data-t="shareTitle">Graphics card</h3>
+            <div class="pick">
+              <button type="button" data-share="100" data-t="shareFull">Full speed</button>
+              <button type="button" data-share="50" data-t="shareHalf">Half</button>
+              <button type="button" data-share="25" data-t="shareQuarter">A quarter</button>
+            </div>
+            <p class="small" id="shareOther" style="margin-top:8px" hidden></p>
+            <p class="muted small" style="margin-top:12px" data-t="shareNote">Less leaves the computer usable while it works.</p>
+          </div>
         </div>
-      </details>
+      </section>
+
+      <section id="booksPart" aria-labelledby="booksHead" hidden>
+        <div class="head">
+          <h2 id="booksHead" tabindex="-1" data-t="booksHead">Books on this computer</h2>
+          <div class="row" id="booksAll" hidden><button id="deleteBooks" class="danger" type="button">Delete all</button></div>
+        </div>
+        <div class="card" id="booksCard">
+          <p class="state" id="booksSummary"></p>
+          <div class="meter" id="booksMeter" hidden>
+            <div class="bar" aria-hidden="true"><div id="booksFill"></div></div>
+            <div class="row"><span id="booksUsed"></span><span class="muted" id="booksFree"></span></div>
+          </div>
+          <p class="muted small note" data-t="booksNote">A device has its own copy of a story once it has downloaded it.</p>
+          <details class="more" id="booksMore" open><summary data-t="bookList">The list</summary>
+            <div class="find" hidden>
+              <input id="findBook" type="search" autocomplete="off" data-t-label="findBook" data-t-placeholder="findBook">
+              <p class="muted small" id="booksFound" role="status"></p>
+            </div>
+            <ul class="list books" id="books" role="list"></ul>
+          </details>
+        </div>
+      </section>
+
+      <section id="notesPart" aria-labelledby="notesHead" hidden>
+        <div class="head"><h2 id="notesHead" tabindex="-1" data-t="notesHead">Notes</h2></div>
+        <div class="card" id="notesCard">
+          <p class="muted small note" style="margin-bottom:12px" data-t="notesNote">Notes made in books on one of your devices, kept here for the others.</p>
+          <div class="find" hidden>
+            <input id="findNotes" type="search" autocomplete="off" data-t-label="findNotes" data-t-placeholder="findNotes">
+            <p class="muted small" id="notesFound" role="status"></p>
+          </div>
+          <ul class="list" id="notes" role="list"></ul>
+        </div>
+      </section>
     </div>
 
-    <h2 id="readersHead" tabindex="-1" data-t="readersHead" hidden>Readers</h2>
-    <div class="card" id="readersCard" hidden>
-      <p class="muted small" style="margin-bottom:12px" data-t="readersNote">Each person has a token of their own.</p>
-      <p class="hint" id="readersWarning" hidden></p>
-      <div id="readers"></div>
-      <form id="readerForm">
-        <label for="readerName" data-t="readerName">Name of a new reader</label>
-        <div class="row"><input id="readerName" type="text" maxlength="60" autocomplete="off" required>
-          <button class="primary" id="readerAdd" type="submit" data-t="langAdd">Add</button></div>
-      </form>
-    </div>
-
-    <h2 data-t="thisServer">Server</h2>
-    <div class="card">
-      <dl class="facts" id="facts"></dl>
-      <div class="row" style="margin-top:14px">
-        <button id="check" type="button" data-t="check">Check for a newer version</button>
-        <button id="forget" type="button" data-t="forget">Forget the token in this browser</button>
+    <section id="langPart" aria-labelledby="languages" hidden>
+      <div class="head"><h2 id="languages" tabindex="-1" data-t="languagesHead">Languages</h2></div>
+      <div class="card" id="langCard">
+        <p class="note" data-t="langNote">These languages appear in the app. Is one missing? Add it here.</p>
+        <p id="langStatus" role="status" style="margin-top:8px" hidden></p>
+        <ul class="list tiles" id="langInstalled" role="list"></ul>
+        <details class="more add" id="langMore" hidden><summary data-t="langMore">Add a language</summary>
+          <div id="langHere">
+            <h3 data-t="langHereHead">Add right here</h3>
+            <p class="muted small note" data-t="langHereNote">Press Add and wait.</p>
+            <ul class="list tiles" id="langHereList" role="list"></ul>
+          </div>
+          <div id="langInstaller">
+            <h3 data-t="langInstallerHead">Add with the installer</h3>
+            <p class="muted small note"><span data-t="langInstallerNote">These need a new voice, which only the installer can download.</span>
+              <a id="langInstallerHow" href="https://github.com/alessandrobelli/luccica-server#adding-and-removing-languages" target="_blank" rel="noopener noreferrer" data-t="langInstallerHow">Where to find the installer</a></p>
+            <ul class="list tiles" id="langInstallerList" role="list"></ul>
+          </div>
+        </details>
       </div>
-      <p id="checkNote" class="muted small" style="margin-top:8px" data-t="checkNote">The check asks GitHub, and only when you press it.</p>
-      <p id="checkResult" role="status" style="margin-top:10px" hidden></p>
-      <p class="small" style="margin-top:10px" id="reportLine" hidden><a id="report" target="_blank" rel="noopener noreferrer" data-t="report">Report a problem</a><span class="muted" data-t="reportNote">: a narration that is wrong or inappropriate, or anything that does not work (on GitHub).</span></p>
-    </div>
-  </section>
+    </section>
 
-  <details class="more" id="cert" style="margin-top:20px" hidden><summary data-t="certHead">Why does the browser warn about this page?</summary>
-    <p class="muted small" data-t="certNote">The server made its certificate itself.</p>
-    <p class="small" style="margin-top:8px"><a href="https://github.com/alessandrobelli/luccica-server#the-certificate-warning" target="_blank" rel="noopener noreferrer" data-t="certMore">More about it</a></p>
-  </details>
-  <p class="langs" id="langs"></p>
+    <section id="readersPart" aria-labelledby="readersHead" hidden>
+      <div class="head"><h2 id="readersHead" tabindex="-1" data-t="readersHead">Readers</h2></div>
+      <div class="card" id="readersCard">
+        <p class="muted small note" style="margin-bottom:16px" data-t="readersNote">Each person has a token of their own.</p>
+        <p class="hint" id="readersWarning" hidden></p>
+        <div id="readers"></div>
+        <form id="readerForm">
+          <label for="readerName" data-t="readerName">Name of a new reader</label>
+          <div class="row"><input id="readerName" type="text" maxlength="60" autocomplete="off" required>
+            <button class="primary" id="readerAdd" type="submit" data-t="langAdd">Add</button></div>
+        </form>
+      </div>
+    </section>
+
+    <section id="serverPart" aria-labelledby="serverHead">
+      <div class="head"><h2 id="serverHead" tabindex="-1" data-t="thisServer">Server</h2></div>
+      <div class="card">
+        <dl class="facts" id="facts"></dl>
+        <div class="row" style="margin-top:20px">
+          <button id="check" type="button" data-t="check">Check for a newer version</button>
+          <button id="forget" type="button" data-t="forget">Forget the token in this browser</button>
+        </div>
+        <p id="checkNote" class="muted small" style="margin-top:10px" data-t="checkNote">The check asks GitHub, and only when you press it.</p>
+        <p id="checkResult" role="status" style="margin-top:10px" hidden></p>
+        <p class="small" style="margin-top:10px" id="reportLine" hidden><a id="report" target="_blank" rel="noopener noreferrer" data-t="report">Report a problem</a><span class="muted" data-t="reportNote">: a narration that is wrong or inappropriate, or anything that does not work (on GitHub).</span></p>
+      </div>
+    </section>
+  </div>
 </main>
+
+<footer class="wrap">
+  <details class="more" id="cert" hidden><summary data-t="certHead">Why does the browser warn about this page?</summary>
+    <p class="muted small note" data-t="certNote">The server made its certificate itself.</p>
+    <p class="small" style="margin:8px 0 16px"><a href="https://github.com/alessandrobelli/luccica-server#the-certificate-warning" target="_blank" rel="noopener noreferrer" data-t="certMore">More about it</a></p>
+  </details>
+  <div id="prefs">
+    <div class="pick" id="themes" role="group" data-t-label="themeLabel">
+      <button type="button" data-theme-choice="auto" data-t="themeAuto">Auto</button>
+      <button type="button" data-theme-choice="light" data-t="themeLight">Light</button>
+      <button type="button" data-theme-choice="dark" data-t="themeDark">Dark</button>
+    </div>
+    <div class="pick" id="langs" role="group" data-t-label="langLabel"></div>
+  </div>
+</footer>
+
+<!-- every question before something is deleted or changed, and the two that ask for a text: ask() fills it in -->
+<dialog id="ask" aria-labelledby="askTitle" aria-describedby="askText">
+  <form method="dialog">
+    <h2 id="askTitle"></h2>
+    <p id="askText"></p>
+    <div id="askField" hidden></div>
+    <div id="askChecks"></div>
+    <div class="row">
+      <button id="askNo" type="button" data-t="cancel">Cancel</button>
+      <button id="askYes" type="submit" value="yes" class="primary"></button>
+    </div>
+  </form>
+</dialog>
+<p class="sr" id="said" role="status"></p>
 
 <script>
 "use strict";
@@ -221,14 +458,14 @@ let timer = null;
 const TEXTS = {
   en: {
     name: "English", titleRest: " server",
-    subtitleDefault: "What this computer is working on for your phone.", subtitle: "What {0} is working on for your phone.",
+    subtitleDefault: "What this computer is working on for your devices.", subtitle: "What {0} is working on for your devices.",
     tokenHead: "Token", tokenLabel: "The server's token", showTyped: "Show what I type", open: "Open",
-    tokenHelp: "Shown in the server's window when it starts. Without a window: the icon next to the clock, then Connect the phone, where it can be copied. It is also saved in server-data/token.txt on the server. It is kept in this browser only.",
+    tokenHelp: "Shown in the server's window when it starts. Without a window: the icon next to the clock, then “Connect the phone”, where it can be copied. It is also saved in server-data/token.txt on the server. It is kept in this browser only.",
     badToken: "The server does not accept this token.", answered: "The server answered {0}",
     work: "Work", holdAll: "Put everything on hold", continueAll: "Continue what is on hold",
-    none: "Nothing to do: no story is waiting or being worked on. Send one from the app: create a story there and choose to sync or narrate it on this server.",
+    none: "No story is waiting or being worked on. Send one from the app: create a story there and choose to sync or narrate it on this server.",
     booksHead: "Books on this computer", thisServer: "Server", forget: "Forget the token in this browser",
-    booksNote: "A phone has its own copy of a story once it has downloaded it. A book kept here is answered at once if the same story is sent again; deleted, it would be worked on again.",
+    booksNote: "A device has its own copy of a story once it has downloaded it. A book kept here is answered at once if the same story is sent again; deleted, it would be worked on again.",
     left1: "about a minute left", leftMin: "about {0} min left", leftH: "about {0} h {1} min left",
     min: "{0} min", hmin: "{0} h {1} min",
     stage_decode: "reading the audio", stage_transcribe: "listening", stage_match: "matching the text",
@@ -238,13 +475,13 @@ const TEXTS = {
     stFailedKept: "Stopped with an error; what it made is kept", stFailed: "Failed", stDone: "Finished",
     lost: "The server does not answer since {0}. It may be stopped or starting. ", lostBelow: "What is shown below is from then. ",
     lostRetry: "This page tries again by itself.",
-    piecesOf: "{0} of {1} made", piecesMade: "{0} made", ready: "The first {0} can already be listened to on the phone.",
+    piecesOf: "{0} of {1} made", piecesMade: "{0} made", ready: "The first {0} can already be listened to in the app.",
     noNameNarr: "A narration without a name", noNameSync: "A sync without a name",
-    noNameNote: "The phone app that sent it does not tell the server the story's name yet.",
+    noNameNote: "The app that sent it does not tell the server the story's name yet.",
     progressOf: "Progress of {0}", reported: "The server reported: {0}",
     continue: "Continue", hold: "Put on hold", delete: "Delete", deleteNamed: "Delete {0}", details: "Details",
-    confirmNarr: "Delete this narration and everything made for it so far?\n\nThis cannot be undone.",
-    confirmSync: "Delete this sync and everything made for it so far?\n\nThis cannot be undone.",
+    confirmNarr: "Delete “{0}”?\n\nThis narration is deleted, with everything made for it so far. This cannot be undone.",
+    confirmSync: "Delete “{0}”?\n\nThis sync is deleted, with everything made for it so far. This cannot be undone.",
     syncBusy: "A sync cannot be put on hold or deleted while it runs: it has no place to stop and pick up again. It ends by itself, usually within minutes.",
     heldNote: "Nothing works on it. Continue it here, or answer the question the server asks when it starts.",
     heldNoteFirst: "Nothing works on it. The first reader of this server put it on hold, and only they can continue it.",
@@ -254,35 +491,35 @@ const TEXTS = {
     fPieces: "Pieces of audio", fSent: "Sent", sentFrom: "{0}, from {1}", fLast: "Last worked on", fDisk: "On disk", fError: "Error",
     lang_English: "English", lang_Italian: "Italian",
     books1: "1 book is kept on this computer", booksN: "{0} books are kept on this computer", taking: ", taking {0}.",
-    notesHead: "Notes", notesNote: "Notes made in books on your phones, kept here for your other devices.",
+    notesHead: "Notes", notesNote: "Notes made in books on one of your devices, kept here for the others.",
     note1: "1 note", notesN: "{0} notes", noTitle: "A book without a title",
-    confirmNotes: "Delete the notes of “{0}” from this computer?\n\nA phone that has them keeps them, and may send them here again. Notes that are on no phone are lost.",
+    confirmNotes: "Delete the notes of “{0}” from this computer?\n\nA device that has them keeps them, and may send them here again. Notes that are on no device are lost.",
     bookList: "The list", narration: "Narration", audiobook: "Audiobook", textOnly: "Text", fromDevice: "from {0}",
-    fetchable: "other phones can fetch it",
-    confirmBook: "Delete “{0}” from this computer? This frees {1}.\n\nIt stays on a phone that has already downloaded it. A phone that has not has to send it again from the app, and the work is done again.",
-    confirmInLibrary: "It is also kept here for your other phones: they can no longer fetch it from this computer.",
+    fetchable: "other devices can fetch it",
+    confirmBook: "Delete “{0}” from this computer?\n\nThis frees {1}. The book stays on a device that has already downloaded it. Any other device has to send it again from the app, and the work is done again.",
+    confirmInLibrary: "It is also kept here for your other devices: they can no longer fetch it from this computer.",
     confirmEnd: "This cannot be undone.",
     deleteAll: "Delete all {0}",
     shareTitle: "Graphics card", shareFull: "Full speed", shareHalf: "Half", shareQuarter: "A quarter", shareNow: "now {0} %",
     shareNote: "Less leaves the computer usable while it works: the work pauses between its steps and takes longer. It applies at once, also to what is running, until the server stops.",
     powerOff: "Turn off the PC when this book finishes", powerOffFail: "Turn off in case of failure too",
     powerPending: "This computer is about to turn off.", powerCancel: "Cancel the shutdown",
-    confirmAll: "Delete all {0} books from this computer? This frees {1}.\n\nA book stays on a phone that has already downloaded it. A phone that has not has to send it again from the app, and the work is done again.",
-    confirmAllInLibrary: "Some are also kept here for your other phones: those phones can no longer fetch them from this computer.",
+    confirmAll: "Delete all {0} books from this computer?\n\nThis frees {1}. A book stays on a device that has already downloaded it. Any other device has to send it again from the app, and the work is done again.",
+    confirmAllInLibrary: "Some are also kept here for your other devices: those can no longer fetch them from this computer.",
     fName: "Name", fGpu: "Graphics card", gpuNone: "none found", fFree: "Free disk space",
     freeLow: "{0}: little is left. A narrated book needs a few GB while it is made", fVersion: "Version",
     check: "Check for a newer version", checkNote: "The check asks GitHub, and only when you press it.",
     updatesBySelf: "Updates arrive by themselves: Windows installs each new version.",
     report: "Report a problem", reportNote: ": a narration that is wrong or inappropriate, or anything that does not work (on GitHub).", checking: "Asking GitHub…",
     upToDate: "This is the latest version ({0}).", newer: "Version {0} is out; this server has {1}.", whatsNew: "What is new: {0}",
-    howUpdate: "How to update", checkFailed: "GitHub could not be asked. Check the internet connection of the device this page is open on.",
+    howUpdate: "How to update", checkFailed: "This page could not ask GitHub.",
     cause_memory: "The graphics card ran out of memory. Close what else is using it (a game, another AI program) and continue; on a card under 12 GB, set RACCONTAMI_ONE_JOB=1 in settings.txt.",
     cause_disk: "The disk is full. Delete books below, or free space on the drive, then continue.",
     cause_audio: "The audio file could not be read. Try it in a player; if it plays, convert it to MP3 or M4A and send it again.",
     cause_driver: "The graphics card or its driver did not answer. Update the NVIDIA driver, restart the computer, and continue.",
     cause_network: "A model could not be downloaded. Check the internet connection of this computer and continue.",
     languagesHead: "Languages",
-    langNote: "These languages appear in the phone app: for new stories, and in its settings under “Voices for new stories”. Is one missing? Add it here.",
+    langNote: "These languages appear in the app: for new stories, and in its settings under “Voices for new stories”. Is one missing? Add it here.",
     langRemove: "Remove", langAdd: "Add", langMore: "Add a language",
     langHereHead: "Add right here",
     langHereNote: "Press Add and wait: this computer downloads a little over 1 GB. For some languages it then also makes a narrator, which takes a few more minutes.",
@@ -290,36 +527,44 @@ const TEXTS = {
     langInstallerNote: "These need a new voice, which only the installer can download (about 10 GB). Stop this server, open again the program you installed it with, go to its page with the languages, tick the new one and leave the others ticked.",
     langInstallerHow: "Where to find the installer",
     langNew: "new", langMadeHere: "narrator made on this computer", langNoVoice: "no voice yet", langOnly: "the server's only language",
-    confirmRemoveLang: "Remove {0}?\n\nIts word-timing model and its narrator are deleted ({1}). Stories already on the phone stay there. It can be added again later.",
+    confirmRemoveLang: "Remove {0}?\n\nIts word-timing model and its narrator are deleted ({1}). Stories already on a device stay there. It can be added again later.",
     confirmRemoveLangShared: "Remove {0}?\n\nThe server stops offering it. Its model stays in the shared Hugging Face folder, which other programs may use; its narrator is deleted ({1}).",
-    confirmRemoveVoice: "No other language uses the voice {0} any more. Delete it too ({1})? Only the installer can add it again.",
     askNarrator: "{0} gets a narrator made on this computer: a few minutes on the graphics card. Describe how it should sound:",
     addingModel: "Adding {0}: downloading what it needs, a little over 1 GB…", addingNarrator: "Adding {0}: making its narrator, a few minutes on the graphics card…",
-    added: "{0} is added. If the phone app does not show it yet, close the app and open it again.", removedLang: "{0} is removed; {1} freed.",
+    added: "{0} is added. If the app does not show it yet, close the app and open it again.", removedLang: "{0} is removed; {1} freed.",
     readersHead: "Readers",
     readersNote: "Each person who uses this server can have a token of their own, with their own library, reading positions, notes and groups, which nobody else gets. You see the work of everybody on this page; they see only theirs.",
     readerName: "Name of a new reader", readerFirst: "The first reader (you)", readerYou: "you", story1: "1 story in the library", storyN: "{0} stories in the library",
     readerConnect: "Connect a phone", readerConnectNote: "In the app: Settings → Server. Scan the QR code, or type the address and the token. Whoever has them reads as this person: do not share a picture of them.",
     readerNoQr: "This server has no QR code: type the address and the token in the app.", qrOf: "QR code for {0}",
-    fAddress: "Address", noAddress: "this computer's address on your network", fCode: "Code to compare in the app", copy: "Copy", copied: "Copied",
+    fAddress: "Address", noAddress: "this computer's address on your network", fCode: "Code to compare in the app", copy: "Copy", copied: "Copied!",
     readerRename: "Rename", askReaderName: "The name to show for this reader:", readerRotate: "New token",
-    confirmRotate: "Give {0} a new token?\n\nThe old one stops working at once, and their phones have to connect again. Their library, positions, notes and groups stay.",
-    confirmRemoveReader: "Remove {0}?\n\nTheir token stops working at once. The stories on their phones stay there.",
-    confirmRemoveReaderData: "Also delete the library, reading positions, notes and groups of {0} from this computer? This cannot be undone. Cancel keeps them.",
+    confirmRotate: "Give {0} a new token?\n\nThe old one stops working at once, and their devices have to connect again. Their library, positions, notes and groups stay.",
+    confirmRemoveReader: "Remove {0}?\n\nTheir token stops working at once. The stories on their devices stay there.",
     certHead: "Why does the browser warn about this page?",
-    certNote: "The page is encrypted, with a certificate this server made for itself. No authority vouches for a computer at home, so the browser says it does not know it. On your own network you can go on: “Advanced”, then “Proceed”. To be sure it is this server, compare the certificate's SHA-256 in the browser with the one the command “python -m raccontami_sync.readers pair” shows on the server. The phone app does not need this: it remembers the certificate itself, once you have compared the 20-digit code.",
+    certNote: "The page is encrypted, with a certificate this server made for itself. No authority vouches for a computer at home, so the browser says it does not know it. On your own network you can go on: “Advanced”, then “Proceed”. To be sure it is this server, compare the certificate's SHA-256 in the browser with the one the command “python -m raccontami_sync.readers pair” shows on the server. The app does not need this: it remembers the certificate itself, once you have compared the 20-digit code.",
     certMore: "More about it, and how to have an address without the warning",
+    skip: "Skip to the content", navLabel: "Parts of this page", navBooks: "Books",
+    pillStart: "Connecting…", pillWorking: "Working", pillHeld: "On hold", pillReady: "Connected", pillLost: "Reconnecting…",
+    themeLabel: "Theme", themeAuto: "Auto", themeLight: "Light", themeDark: "Dark", langLabel: "Language of this page",
+    noneHead: "Nothing to do", percent: "{0} %", booksUsed: "Books: {0}", booksFree: "Free on the disk: {0}",
+    findBook: "Find a book", findNotes: "Find a book with notes", found: "{0} of {1}", foundNone: "No book matches “{0}”.",
+    cancel: "Cancel", close: "Close", addNamed: "Add {0}", renameNamed: "Rename {0}",
+    copyByHand: "This browser did not copy it. The text is selected: copy it from there.",
+    alsoReaderData: "Also delete their library, reading positions, notes and groups from this computer. This cannot be undone.",
+    alsoVoice: "Also delete the voice {0} ({1}). No other language uses it any more, and only the installer can add it again.",
+    seeVersions: "See the versions on GitHub",
   },
   it: {
     name: "Italiano", titleRest: " server",
-    subtitleDefault: "Quello che questo computer sta facendo per il tuo telefono.", subtitle: "Quello che {0} sta facendo per il tuo telefono.",
+    subtitleDefault: "Quello che questo computer sta facendo per i tuoi dispositivi.", subtitle: "Quello che {0} sta facendo per i tuoi dispositivi.",
     tokenHead: "Token", tokenLabel: "Il token del server", showTyped: "Mostra quello che scrivo", open: "Apri",
-    tokenHelp: "Lo vedi nella finestra del server quando parte. Senza finestra: l'icona accanto all'orologio, poi Connect the phone, da dove puoi copiarlo. È anche salvato in server-data/token.txt sul server. Resta solo in questo browser.",
+    tokenHelp: "Lo vedi nella finestra del server quando parte. Senza finestra: l'icona accanto all'orologio, poi “Connect the phone”, da dove puoi copiarlo. È anche salvato in server-data/token.txt sul server. Resta solo in questo browser.",
     badToken: "Il server non accetta questo token.", answered: "Il server ha risposto {0}",
     work: "Lavori", holdAll: "Metti tutto in sospeso", continueAll: "Riprendi quello che è in sospeso",
-    none: "Niente da fare: nessuna storia è in attesa o in lavorazione. Mandane una dall'app: crea una storia e scegli di sincronizzarla o narrarla su questo server.",
+    none: "Nessuna storia è in attesa o in lavorazione. Mandane una dall'app: crea una storia e scegli di sincronizzarla o narrarla su questo server.",
     booksHead: "Libri su questo computer", thisServer: "Server", forget: "Dimentica il token in questo browser",
-    booksNote: "Il telefono ha la sua copia di una storia dopo averla scaricata. Un libro tenuto qui viene restituito subito se la stessa storia viene mandata di nuovo; se lo cancelli, verrebbe rifatto.",
+    booksNote: "Un dispositivo ha la sua copia di una storia dopo averla scaricata. Un libro tenuto qui viene restituito subito se la stessa storia viene mandata di nuovo; se lo cancelli, verrebbe rifatto.",
     left1: "manca circa un minuto", leftMin: "mancano circa {0} min", leftH: "mancano circa {0} h {1} min",
     min: "{0} min", hmin: "{0} h {1} min",
     stage_decode: "leggo l'audio", stage_transcribe: "ascolto", stage_match: "confronto con il testo",
@@ -329,13 +574,13 @@ const TEXTS = {
     stFailedKept: "Fermato da un errore; quello che ha fatto è conservato", stFailed: "Non riuscito", stDone: "Finito",
     lost: "Il server non risponde dalle {0}. Forse è spento o sta partendo. ", lostBelow: "Quello che vedi qui sotto è di allora. ",
     lostRetry: "Questa pagina riprova da sola.",
-    piecesOf: "{0} di {1} fatti", piecesMade: "{0} fatti", ready: "I primi {0} si possono già ascoltare sul telefono.",
+    piecesOf: "{0} di {1} fatti", piecesMade: "{0} fatti", ready: "I primi {0} si possono già ascoltare nell'app.",
     noNameNarr: "Una narrazione senza nome", noNameSync: "Una sincronizzazione senza nome",
     noNameNote: "L'app che l'ha mandata non dice ancora al server il nome della storia.",
     progressOf: "Avanzamento di {0}", reported: "Il server ha riferito: {0}",
     continue: "Riprendi", hold: "Metti in sospeso", delete: "Elimina", deleteNamed: "Elimina {0}", details: "Dettagli",
-    confirmNarr: "Eliminare questa narrazione e tutto quello che è stato fatto finora?\n\nNon si può annullare.",
-    confirmSync: "Eliminare questa sincronizzazione e tutto quello che è stato fatto finora?\n\nNon si può annullare.",
+    confirmNarr: "Eliminare “{0}”?\n\nSpariscono questa narrazione e tutto quello che è stato fatto finora. Non si può annullare.",
+    confirmSync: "Eliminare “{0}”?\n\nSpariscono questa sincronizzazione e tutto quello che è stato fatto finora. Non si può annullare.",
     syncBusy: "Una sincronizzazione in corso non si può mettere in sospeso né eliminare: non ha un punto in cui fermarsi e riprendere. Finisce da sola, di solito in pochi minuti.",
     heldNote: "Nessuno ci sta lavorando. Riprendila da qui, oppure rispondi alla domanda che il server fa quando parte.",
     heldNoteFirst: "Nessuno ci sta lavorando. L'ha messa in sospeso il primo lettore di questo server: solo il primo lettore può riprenderla.",
@@ -345,35 +590,35 @@ const TEXTS = {
     fPieces: "Pezzi di audio", fSent: "Mandato", sentFrom: "{0}, da {1}", fLast: "Ultimo lavoro", fDisk: "Su disco", fError: "Errore",
     lang_English: "Inglese", lang_Italian: "Italiano",
     books1: "1 libro è conservato su questo computer", booksN: "{0} libri sono conservati su questo computer", taking: ", per {0}.",
-    notesHead: "Note", notesNote: "Le note fatte nei libri sui tuoi telefoni, conservate qui per i tuoi altri dispositivi.",
+    notesHead: "Note", notesNote: "Le note fatte nei libri su uno dei tuoi dispositivi, conservate qui per gli altri.",
     note1: "1 nota", notesN: "{0} note", noTitle: "Un libro senza titolo",
-    confirmNotes: "Eliminare da questo computer le note di “{0}”?\n\nUn telefono che le ha le conserva, e può mandarle di nuovo qui. Le note che non sono su nessun telefono vanno perse.",
+    confirmNotes: "Eliminare da questo computer le note di “{0}”?\n\nUn dispositivo che le ha le conserva, e può mandarle di nuovo qui. Le note che non sono su nessun dispositivo vanno perse.",
     bookList: "L'elenco", narration: "Narrazione", audiobook: "Audiolibro", textOnly: "Testo", fromDevice: "da {0}",
-    fetchable: "gli altri telefoni possono scaricarlo",
-    confirmBook: "Eliminare “{0}” da questo computer? Si liberano {1}.\n\nResta sul telefono se il telefono l'ha già scaricato. Se non l'ha fatto, va mandato di nuovo dall'app e il lavoro viene rifatto.",
-    confirmInLibrary: "È conservato qui anche per i tuoi altri telefoni: non potranno più scaricarlo da questo computer.",
+    fetchable: "gli altri dispositivi possono scaricarlo",
+    confirmBook: "Eliminare “{0}” da questo computer?\n\nSi liberano {1}. Il libro resta sui dispositivi che l'hanno già scaricato. Un dispositivo che non l'ha fatto deve mandarlo di nuovo dall'app, e il lavoro viene rifatto.",
+    confirmInLibrary: "È conservato qui anche per i tuoi altri dispositivi: non potranno più scaricarlo da questo computer.",
     confirmEnd: "Non si può annullare.",
     deleteAll: "Elimina tutti i {0}",
     shareTitle: "Scheda grafica", shareFull: "Piena velocità", shareHalf: "Metà", shareQuarter: "Un quarto", shareNow: "ora {0} %",
     shareNote: "Meno lascia il computer usabile mentre lavora: il lavoro fa una pausa tra un passo e l'altro e dura di più. Vale subito, anche per quello che è in corso, finché il server non si ferma.",
     powerOff: "Spegni il PC quando questo libro è finito", powerOffFail: "Spegni anche se non riesce",
     powerPending: "Questo computer sta per spegnersi.", powerCancel: "Annulla lo spegnimento",
-    confirmAll: "Eliminare da questo computer tutti i {0} libri? Si liberano {1}.\n\nUn libro resta sul telefono se il telefono l'ha già scaricato. Se non l'ha fatto, va mandato di nuovo dall'app e il lavoro viene rifatto.",
-    confirmAllInLibrary: "Alcuni sono conservati qui anche per i tuoi altri telefoni: quei telefoni non potranno più scaricarli da questo computer.",
+    confirmAll: "Eliminare da questo computer tutti i {0} libri?\n\nSi liberano {1}. Un libro resta sui dispositivi che l'hanno già scaricato. Un dispositivo che non l'ha fatto deve mandarlo di nuovo dall'app, e il lavoro viene rifatto.",
+    confirmAllInLibrary: "Alcuni sono conservati qui anche per i tuoi altri dispositivi: non potranno più scaricarli da questo computer.",
     fName: "Nome", fGpu: "Scheda grafica", gpuNone: "nessuna trovata", fFree: "Spazio libero su disco",
     freeLow: "{0}: ne resta poco. Un libro narrato occupa qualche GB mentre viene fatto", fVersion: "Versione",
     check: "Controlla se c'è una versione più recente", checkNote: "Il controllo chiede a GitHub, e solo quando premi il pulsante.",
     updatesBySelf: "Gli aggiornamenti arrivano da soli: Windows installa ogni nuova versione.",
     report: "Segnala un problema", reportNote: ": una narrazione sbagliata o inappropriata, o qualcosa che non funziona (su GitHub).", checking: "Chiedo a GitHub…",
     upToDate: "Questa è l'ultima versione ({0}).", newer: "È uscita la versione {0}; questo server ha la {1}.", whatsNew: "Novità: {0}",
-    howUpdate: "Come aggiornare", checkFailed: "Non sono riuscito a chiedere a GitHub. Controlla la connessione a internet del dispositivo su cui è aperta questa pagina.",
+    howUpdate: "Come aggiornare", checkFailed: "Questa pagina non è riuscita a chiedere a GitHub.",
     cause_memory: "La scheda grafica ha finito la memoria. Chiudi quello che la sta usando (un gioco, un altro programma di IA) e riprendi; con una scheda sotto i 12 GB, metti RACCONTAMI_ONE_JOB=1 in settings.txt.",
     cause_disk: "Il disco è pieno. Elimina i libri qui sotto, o libera spazio sul disco, poi riprendi.",
     cause_audio: "Il file audio non si è potuto leggere. Provalo in un lettore; se si sente, convertilo in MP3 o M4A e mandalo di nuovo.",
     cause_driver: "La scheda grafica o il suo driver non hanno risposto. Aggiorna il driver NVIDIA, riavvia il computer e riprendi.",
     cause_network: "Non è stato possibile scaricare un modello. Controlla la connessione a internet di questo computer e riprendi.",
     languagesHead: "Lingue",
-    langNote: "Queste lingue compaiono nell'app sul telefono: per le storie nuove e, nelle impostazioni, in «Voci per le nuove storie». Ne manca una? Aggiungila qui.",
+    langNote: "Queste lingue compaiono nell'app: per le storie nuove e, nelle impostazioni, in «Voci per le nuove storie». Ne manca una? Aggiungila qui.",
     langRemove: "Rimuovi", langAdd: "Aggiungi", langMore: "Aggiungi una lingua",
     langHereHead: "Si aggiungono da qui",
     langHereNote: "Premi Aggiungi e aspetta: questo computer scarica poco più di 1 GB. Per alcune lingue crea poi anche un narratore, e ci vuole qualche minuto in più.",
@@ -381,36 +626,44 @@ const TEXTS = {
     langInstallerNote: "Per queste serve una voce nuova, che solo il programma di installazione può scaricare (circa 10 GB). Ferma questo server, apri di nuovo il programma con cui l'hai installato, vai alla pagina delle lingue, spunta quella nuova e lascia spuntate le altre.",
     langInstallerHow: "Dove trovare il programma di installazione",
     langNew: "nuova", langMadeHere: "narratore creato su questo computer", langNoVoice: "ancora nessuna voce", langOnly: "l'unica lingua del server",
-    confirmRemoveLang: "Rimuovere {0}?\n\nIl modello che temporizza le parole e il narratore vengono cancellati ({1}). Le storie già sul telefono restano lì. Si può aggiungere di nuovo in seguito.",
+    confirmRemoveLang: "Rimuovere {0}?\n\nIl modello che temporizza le parole e il narratore vengono cancellati ({1}). Le storie già su un dispositivo restano lì. Si può aggiungere di nuovo in seguito.",
     confirmRemoveLangShared: "Rimuovere {0}?\n\nIl server smette di offrirla. Il suo modello resta nella cartella condivisa di Hugging Face, che altri programmi possono usare; il narratore viene cancellato ({1}).",
-    confirmRemoveVoice: "Nessun'altra lingua usa più la voce {0}. Cancellarla anche ({1})? Solo il programma di installazione può aggiungerla di nuovo.",
     askNarrator: "{0} riceve un narratore creato su questo computer: qualche minuto sulla scheda grafica. Descrivi come deve suonare:",
     addingModel: "Aggiunta di {0}: scarico quello che serve, poco più di 1 GB…", addingNarrator: "Aggiunta di {0}: creo il narratore, qualche minuto sulla scheda grafica…",
-    added: "{0} è stata aggiunta. Se l'app sul telefono non la mostra ancora, chiudila e riaprila.", removedLang: "{0} è stata rimossa; liberati {1}.",
+    added: "{0} è stata aggiunta. Se l'app non la mostra ancora, chiudila e riaprila.", removedLang: "{0} è stata rimossa; liberati {1}.",
     readersHead: "Lettori",
     readersNote: "Ogni persona che usa questo server può avere un token suo, con la sua biblioteca, le sue posizioni di lettura, le sue note e i suoi gruppi, che nessun altro riceve. In questa pagina tu vedi i lavori di tutti; gli altri vedono solo i propri.",
     readerName: "Nome di un nuovo lettore", readerFirst: "Il primo lettore (tu)", readerYou: "tu", story1: "1 storia nella biblioteca", storyN: "{0} storie nella biblioteca",
     readerConnect: "Collega un telefono", readerConnectNote: "Nell'app: Impostazioni → Server. Inquadra il codice QR, oppure scrivi l'indirizzo e il token. Chi li ha legge come questa persona: non condividerne una foto.",
     readerNoQr: "Questo server non ha un codice QR: scrivi l'indirizzo e il token nell'app.", qrOf: "Codice QR per {0}",
-    fAddress: "Indirizzo", noAddress: "l'indirizzo di questo computer nella tua rete", fCode: "Codice da confrontare nell'app", copy: "Copia", copied: "Copiato",
+    fAddress: "Indirizzo", noAddress: "l'indirizzo di questo computer nella tua rete", fCode: "Codice da confrontare nell'app", copy: "Copia", copied: "Copiato!",
     readerRename: "Rinomina", askReaderName: "Il nome da mostrare per questo lettore:", readerRotate: "Nuovo token",
-    confirmRotate: "Dare a {0} un nuovo token?\n\nQuello vecchio smette subito di funzionare e i suoi telefoni vanno collegati di nuovo. Biblioteca, posizioni, note e gruppi restano.",
-    confirmRemoveReader: "Rimuovere {0}?\n\nIl suo token smette subito di funzionare. Le storie sui suoi telefoni restano lì.",
-    confirmRemoveReaderData: "Eliminare da questo computer anche la biblioteca, le posizioni di lettura, le note e i gruppi di {0}? Non si può annullare. Annulla li conserva.",
+    confirmRotate: "Dare a {0} un nuovo token?\n\nQuello vecchio smette subito di funzionare e i suoi dispositivi vanno collegati di nuovo. Biblioteca, posizioni, note e gruppi restano.",
+    confirmRemoveReader: "Rimuovere {0}?\n\nIl suo token smette subito di funzionare. Le storie sui suoi dispositivi restano lì.",
     certHead: "Perché il browser avvisa su questa pagina?",
-    certNote: "La pagina è cifrata, con un certificato che questo server si è fatto da solo. Nessuna autorità garantisce per un computer di casa, quindi il browser dice di non conoscerlo. Nella tua rete puoi andare avanti: «Avanzate», poi «Procedi». Per essere sicuro che sia questo server, confronta lo SHA-256 del certificato nel browser con quello che il comando «python -m raccontami_sync.readers pair» mostra sul server. All'app sul telefono non serve: ricorda lei il certificato, dopo che hai confrontato il codice di 20 cifre.",
+    certNote: "La pagina è cifrata, con un certificato che questo server si è fatto da solo. Nessuna autorità garantisce per un computer di casa, quindi il browser dice di non conoscerlo. Nella tua rete puoi andare avanti: «Avanzate», poi «Procedi». Per essere sicuro che sia questo server, confronta lo SHA-256 del certificato nel browser con quello che il comando «python -m raccontami_sync.readers pair» mostra sul server. All'app non serve: ricorda lei il certificato, dopo che hai confrontato il codice di 20 cifre.",
     certMore: "Altre informazioni, e come avere un indirizzo senza avviso",
+    skip: "Vai al contenuto", navLabel: "Parti di questa pagina", navBooks: "Libri",
+    pillStart: "Mi collego…", pillWorking: "Al lavoro", pillHeld: "In sospeso", pillReady: "Collegato", pillLost: "Mi ricollego…",
+    themeLabel: "Tema", themeAuto: "Auto", themeLight: "Chiaro", themeDark: "Scuro", langLabel: "Lingua di questa pagina",
+    noneHead: "Niente da fare", percent: "{0} %", booksUsed: "Libri: {0}", booksFree: "Liberi sul disco: {0}",
+    findBook: "Trova un libro", findNotes: "Trova un libro con note", found: "{0} di {1}", foundNone: "Nessun libro corrisponde a “{0}”.",
+    cancel: "Annulla", close: "Chiudi", addNamed: "Aggiungi {0}", renameNamed: "Rinomina {0}",
+    copyByHand: "Questo browser non l'ha copiato. Il testo è selezionato: copialo da lì.",
+    alsoReaderData: "Elimina da questo computer anche la sua biblioteca, le sue posizioni di lettura, le sue note e i suoi gruppi. Non si può annullare.",
+    alsoVoice: "Elimina anche la voce {0} ({1}). Nessun'altra lingua la usa più, e solo il programma di installazione può aggiungerla di nuovo.",
+    seeVersions: "Vedi le versioni su GitHub",
   },
   tr: {
     name: "Türkçe", titleRest: " sunucusu",
-    subtitleDefault: "Bu bilgisayarın telefonun için yaptığı işler.", subtitle: "{0} adlı bilgisayarın telefonun için yaptığı işler.",
+    subtitleDefault: "Bu bilgisayarın cihazların için yaptığı işler.", subtitle: "{0} adlı bilgisayarın cihazların için yaptığı işler.",
     tokenHead: "Token", tokenLabel: "Sunucunun token'ı", showTyped: "Yazdığımı göster", open: "Aç",
-    tokenHelp: "Sunucu başlarken penceresinde gösterilir. Pencere yoksa: saatin yanındaki simge, sonra Connect the phone; oradan kopyalanabilir. Ayrıca sunucuda server-data/token.txt dosyasına kaydedilir. Yalnızca bu tarayıcıda saklanır.",
+    tokenHelp: "Sunucu başlarken penceresinde gösterilir. Pencere yoksa: saatin yanındaki simge, sonra “Connect the phone”; oradan kopyalanabilir. Ayrıca sunucuda server-data/token.txt dosyasına kaydedilir. Yalnızca bu tarayıcıda saklanır.",
     badToken: "Sunucu bu token'ı kabul etmiyor.", answered: "Sunucu {0} yanıtını verdi",
     work: "İşler", holdAll: "Hepsini beklemeye al", continueAll: "Beklemedekileri sürdür",
-    none: "Yapılacak bir şey yok: bekleyen ya da üzerinde çalışılan hikâye yok. Uygulamadan bir tane gönder: orada bir hikâye oluştur ve bu sunucuda eşitlemeyi ya da seslendirmeyi seç.",
+    none: "Bekleyen ya da üzerinde çalışılan hikâye yok. Uygulamadan bir tane gönder: orada bir hikâye oluştur ve bu sunucuda eşitlemeyi ya da seslendirmeyi seç.",
     booksHead: "Bu bilgisayardaki kitaplar", thisServer: "Sunucu", forget: "Bu tarayıcıdaki token'ı unut",
-    booksNote: "Telefon bir hikâyeyi indirdikten sonra kendi kopyasına sahip olur. Burada tutulan bir kitap, aynı hikâye yeniden gönderilirse hemen yanıtlanır; silinirse yeniden yapılır.",
+    booksNote: "Bir cihaz, bir hikâyeyi indirdikten sonra kendi kopyasına sahip olur. Burada tutulan bir kitap, aynı hikâye yeniden gönderilirse hemen yanıtlanır; silinirse yeniden yapılır.",
     left1: "yaklaşık bir dakika kaldı", leftMin: "yaklaşık {0} dk kaldı", leftH: "yaklaşık {0} sa {1} dk kaldı",
     min: "{0} dk", hmin: "{0} sa {1} dk",
     stage_decode: "ses okunuyor", stage_transcribe: "dinleniyor", stage_match: "metinle eşleştiriliyor",
@@ -420,13 +673,13 @@ const TEXTS = {
     stFailedKept: "Bir hatayla durdu; yaptıkları saklandı", stFailed: "Başarısız", stDone: "Bitti",
     lost: "Sunucu {0} saatinden beri yanıt vermiyor. Durmuş ya da başlıyor olabilir. ", lostBelow: "Aşağıda görünenler o andan kalma. ",
     lostRetry: "Bu sayfa kendiliğinden yeniden dener.",
-    piecesOf: "{1} parçanın {0} tanesi hazır", piecesMade: "{0} parça hazır", ready: "İlk {0} telefonda şimdiden dinlenebilir.",
+    piecesOf: "{1} parçanın {0} tanesi hazır", piecesMade: "{0} parça hazır", ready: "İlk {0} uygulamada şimdiden dinlenebilir.",
     noNameNarr: "Adsız bir seslendirme", noNameSync: "Adsız bir eşitleme",
     noNameNote: "Bunu gönderen uygulama hikâyenin adını sunucuya henüz bildirmiyor.",
     progressOf: "{0} için ilerleme", reported: "Sunucunun bildirdiği: {0}",
     continue: "Sürdür", hold: "Beklemeye al", delete: "Sil", deleteNamed: "{0} silinsin", details: "Ayrıntılar",
-    confirmNarr: "Bu seslendirme ve şimdiye kadar onun için yapılan her şey silinsin mi?\n\nBu geri alınamaz.",
-    confirmSync: "Bu eşitleme ve şimdiye kadar onun için yapılan her şey silinsin mi?\n\nBu geri alınamaz.",
+    confirmNarr: "“{0}” silinsin mi?\n\nBu seslendirme ve şimdiye kadar onun için yapılan her şey silinir. Bu geri alınamaz.",
+    confirmSync: "“{0}” silinsin mi?\n\nBu eşitleme ve şimdiye kadar onun için yapılan her şey silinir. Bu geri alınamaz.",
     syncBusy: "Çalışan bir eşitleme beklemeye alınamaz ve silinemez: durup kaldığı yerden sürdürebileceği bir yer yoktur. Kendiliğinden biter, çoğunlukla birkaç dakikada.",
     heldNote: "Üzerinde çalışılmıyor. Buradan sürdür ya da sunucunun başlarken sorduğu soruyu yanıtla.",
     heldNoteFirst: "Üzerinde çalışılmıyor. Bu sunucunun ilk okuru beklemeye aldı; yalnızca o sürdürebilir.",
@@ -436,35 +689,35 @@ const TEXTS = {
     fPieces: "Ses parçaları", fSent: "Gönderildi", sentFrom: "{0}, {1} cihazından", fLast: "Son çalışma", fDisk: "Diskte", fError: "Hata",
     lang_English: "İngilizce", lang_Italian: "İtalyanca",
     books1: "Bu bilgisayarda 1 kitap saklanıyor", booksN: "Bu bilgisayarda {0} kitap saklanıyor", taking: "; kapladıkları yer {0}.",
-    notesHead: "Notlar", notesNote: "Telefonlarındaki kitaplarda aldığın notlar, diğer cihazların için burada saklanır.",
+    notesHead: "Notlar", notesNote: "Cihazlarından birindeki kitaplarda aldığın notlar, diğerleri için burada saklanır.",
     note1: "1 not", notesN: "{0} not", noTitle: "Adsız bir kitap",
-    confirmNotes: "“{0}” kitabının notları bu bilgisayardan silinsin mi?\n\nNotları olan bir telefon onları saklar ve buraya yeniden gönderebilir. Hiçbir telefonda olmayan notlar kaybolur.",
+    confirmNotes: "“{0}” kitabının notları bu bilgisayardan silinsin mi?\n\nNotları olan bir cihaz onları saklar ve buraya yeniden gönderebilir. Hiçbir cihazda olmayan notlar kaybolur.",
     bookList: "Liste", narration: "Seslendirme", audiobook: "Sesli kitap", textOnly: "Metin", fromDevice: "{0} cihazından",
-    fetchable: "diğer telefonlar indirebilir",
-    confirmBook: "“{0}” bu bilgisayardan silinsin mi? {1} yer açılır.\n\nTelefon indirdiyse telefonda kalır. İndirmediyse uygulamadan yeniden gönderilmesi gerekir ve iş yeniden yapılır.",
-    confirmInLibrary: "Diğer telefonların için burada da saklanıyor: artık bu bilgisayardan indiremezler.",
+    fetchable: "diğer cihazlar indirebilir",
+    confirmBook: "“{0}” bu bilgisayardan silinsin mi?\n\n{1} yer açılır. Kitap, onu indirmiş olan cihazlarda kalır. İndirmemiş bir cihazın onu uygulamadan yeniden göndermesi gerekir ve iş yeniden yapılır.",
+    confirmInLibrary: "Diğer cihazların için burada da saklanıyor: artık bu bilgisayardan indiremezler.",
     confirmEnd: "Bu geri alınamaz.",
     deleteAll: "{0} kitabın hepsini sil",
     shareTitle: "Ekran kartı", shareFull: "Tam hız", shareHalf: "Yarısı", shareQuarter: "Dörtte biri", shareNow: "şu an %{0}",
     shareNote: "Daha azı, çalışırken bilgisayarı kullanılabilir bırakır: iş, adımları arasında durur ve daha uzun sürer. Hemen, sürmekte olan iş için de geçerlidir; sunucu durana kadar.",
     powerOff: "Bu kitap bitince bilgisayarı kapat", powerOffFail: "Başarısız olursa da kapat",
     powerPending: "Bu bilgisayar kapanmak üzere.", powerCancel: "Kapatmayı iptal et",
-    confirmAll: "Bu bilgisayardaki {0} kitabın hepsi silinsin mi? {1} yer açılır.\n\nTelefon bir kitabı indirdiyse kitap telefonda kalır. İndirmediyse uygulamadan yeniden gönderilmesi gerekir ve iş yeniden yapılır.",
-    confirmAllInLibrary: "Bazıları diğer telefonların için burada da saklanıyor: o telefonlar artık bunları bu bilgisayardan indiremez.",
+    confirmAll: "Bu bilgisayardaki {0} kitabın hepsi silinsin mi?\n\n{1} yer açılır. Bir kitap, onu indirmiş olan cihazlarda kalır. İndirmemiş bir cihazın onu uygulamadan yeniden göndermesi gerekir ve iş yeniden yapılır.",
+    confirmAllInLibrary: "Bazıları diğer cihazların için burada da saklanıyor: artık bunları bu bilgisayardan indiremezler.",
     fName: "Ad", fGpu: "Ekran kartı", gpuNone: "bulunamadı", fFree: "Boş disk alanı",
     freeLow: "{0}: az kaldı. Seslendirilen bir kitap yapılırken birkaç GB yer tutar", fVersion: "Sürüm",
     check: "Daha yeni bir sürüm var mı, bak", checkNote: "Denetim GitHub'a sorar, yalnızca düğmeye bastığında.",
     updatesBySelf: "Güncellemeler kendiliğinden gelir: Windows her yeni sürümü kurar.",
     report: "Bir sorun bildir", reportNote: ": yanlış ya da uygunsuz bir seslendirme, ya da çalışmayan bir şey (GitHub'da).", checking: "GitHub'a soruluyor…",
     upToDate: "Bu en son sürüm ({0}).", newer: "{0} sürümü çıktı; bu sunucuda {1} var.", whatsNew: "Yenilikler: {0}",
-    howUpdate: "Nasıl güncellenir", checkFailed: "GitHub'a sorulamadı. Bu sayfanın açık olduğu cihazın internet bağlantısını denetle.",
+    howUpdate: "Nasıl güncellenir", checkFailed: "Bu sayfa GitHub'a soramadı.",
     cause_memory: "Ekran kartının belleği doldu. Onu kullanan başka şeyleri (bir oyun, başka bir yapay zekâ programı) kapat ve sürdür; 12 GB'tan küçük bir kartta settings.txt dosyasına RACCONTAMI_ONE_JOB=1 yaz.",
     cause_disk: "Disk dolu. Aşağıdaki kitapları sil ya da sürücüde yer aç, sonra sürdür.",
     cause_audio: "Ses dosyası okunamadı. Bir oynatıcıda dene; çalıyorsa MP3 ya da M4A'ya çevirip yeniden gönder.",
     cause_driver: "Ekran kartı ya da sürücüsü yanıt vermedi. NVIDIA sürücüsünü güncelle, bilgisayarı yeniden başlat ve sürdür.",
     cause_network: "Bir model indirilemedi. Bu bilgisayarın internet bağlantısını denetle ve sürdür.",
     languagesHead: "Diller",
-    langNote: "Bu diller telefondaki uygulamada görünür: yeni hikâyelerde ve ayarlardaki “Yeni hikâyelerin sesleri” bölümünde. Eksik bir dil mi var? Buradan ekle.",
+    langNote: "Bu diller uygulamada görünür: yeni hikâyelerde ve ayarlardaki “Yeni hikâyelerin sesleri” bölümünde. Eksik bir dil mi var? Buradan ekle.",
     langRemove: "Kaldır", langAdd: "Ekle", langMore: "Dil ekle",
     langHereHead: "Buradan eklenenler",
     langHereNote: "Ekle'ye bas ve bekle: bu bilgisayar 1 GB'tan biraz fazla veri indirir. Bazı diller için ardından bir anlatıcı da yapılır; bu birkaç dakika daha sürer.",
@@ -472,25 +725,33 @@ const TEXTS = {
     langInstallerNote: "Bunlar için yeni bir ses gerekir; onu yalnızca kurulum programı indirebilir (yaklaşık 10 GB). Bu sunucuyu durdur, onu kurduğun programı yeniden aç, diller sayfasına git, yeni dili işaretle ve diğerlerinin işaretini kaldırma.",
     langInstallerHow: "Kurulum programı nerede bulunur",
     langNew: "yeni", langMadeHere: "anlatıcı bu bilgisayarda yapıldı", langNoVoice: "henüz ses yok", langOnly: "sunucunun tek dili",
-    confirmRemoveLang: "{0} kaldırılsın mı?\n\nSözcüklerin zamanını ölçen modeli ve anlatıcısı silinir ({1}). Telefondaki hikâyeler orada kalır. Daha sonra yeniden eklenebilir.",
+    confirmRemoveLang: "{0} kaldırılsın mı?\n\nSözcüklerin zamanını ölçen modeli ve anlatıcısı silinir ({1}). Bir cihazda bulunan hikâyeler orada kalır. Daha sonra yeniden eklenebilir.",
     confirmRemoveLangShared: "{0} kaldırılsın mı?\n\nSunucu bu dili artık sunmaz. Modeli, başka programların da kullanabileceği paylaşılan Hugging Face klasöründe kalır; anlatıcısı silinir ({1}).",
-    confirmRemoveVoice: "{0} sesini artık başka hiçbir dil kullanmıyor. O da silinsin mi ({1})? Onu yalnızca kurulum programı yeniden ekleyebilir.",
     askNarrator: "{0} için bu bilgisayarda bir anlatıcı yapılacak: ekran kartında birkaç dakika sürer. Sesin nasıl olması gerektiğini anlat:",
     addingModel: "{0} ekleniyor: gerekenler indiriliyor, 1 GB'tan biraz fazla…", addingNarrator: "{0} ekleniyor: anlatıcısı yapılıyor, ekran kartında birkaç dakika…",
-    added: "{0} eklendi. Telefondaki uygulama onu henüz göstermiyorsa uygulamayı kapatıp yeniden aç.", removedLang: "{0} kaldırıldı; {1} yer açıldı.",
+    added: "{0} eklendi. Uygulama onu henüz göstermiyorsa uygulamayı kapatıp yeniden aç.", removedLang: "{0} kaldırıldı; {1} yer açıldı.",
     readersHead: "Okurlar",
     readersNote: "Bu sunucuyu kullanan herkesin kendi anahtarı (token) olabilir; kitaplığı, okuma konumları, notları ve grupları yalnızca ona aittir. Bu sayfada sen herkesin işini görürsün, diğerleri yalnızca kendilerininkini.",
     readerName: "Yeni okurun adı", readerFirst: "İlk okur (sen)", readerYou: "sen", story1: "kitaplıkta 1 hikâye", storyN: "kitaplıkta {0} hikâye",
     readerConnect: "Telefon bağla", readerConnectNote: "Uygulamada: Ayarlar → Sunucu. QR kodunu tara ya da adresi ve token'ı yaz. Bunlara sahip olan bu kişi olarak okur: fotoğrafını paylaşma.",
     readerNoQr: "Bu sunucunun QR kodu yok: adresi ve token'ı uygulamaya yaz.", qrOf: "{0} için QR kodu",
-    fAddress: "Adres", noAddress: "bu bilgisayarın ağındaki adresi", fCode: "Uygulamada karşılaştırılacak kod", copy: "Kopyala", copied: "Kopyalandı",
+    fAddress: "Adres", noAddress: "bu bilgisayarın ağındaki adresi", fCode: "Uygulamada karşılaştırılacak kod", copy: "Kopyala", copied: "Kopyalandı!",
     readerRename: "Yeniden adlandır", askReaderName: "Bu okur için gösterilecek ad:", readerRotate: "Yeni token",
-    confirmRotate: "{0} için yeni token oluşturulsun mu?\n\nEskisi hemen geçersiz olur ve telefonlarının yeniden bağlanması gerekir. Kitaplık, konumlar, notlar ve gruplar kalır.",
-    confirmRemoveReader: "{0} kaldırılsın mı?\n\nToken'ı hemen geçersiz olur. Telefonlarındaki hikâyeler orada kalır.",
-    confirmRemoveReaderData: "{0} adlı okurun kitaplığı, okuma konumları, notları ve grupları da bu bilgisayardan silinsin mi? Bu geri alınamaz. İptal dersen kalırlar.",
+    confirmRotate: "{0} için yeni token oluşturulsun mu?\n\nEskisi hemen geçersiz olur ve cihazlarının yeniden bağlanması gerekir. Kitaplık, konumlar, notlar ve gruplar kalır.",
+    confirmRemoveReader: "{0} kaldırılsın mı?\n\nToken'ı hemen geçersiz olur. Cihazlarındaki hikâyeler orada kalır.",
     certHead: "Tarayıcı bu sayfa için neden uyarıyor?",
-    certNote: "Sayfa şifreli; sertifikasını bu sunucu kendisi oluşturdu. Evdeki bir bilgisayara hiçbir kurum kefil olmadığı için tarayıcı onu tanımadığını söyler. Kendi ağında devam edebilirsin: “Gelişmiş”, sonra “İlerle”. Bunun gerçekten bu sunucu olduğundan emin olmak için tarayıcıdaki sertifikanın SHA-256 değerini, sunucuda “python -m raccontami_sync.readers pair” komutunun gösterdiğiyle karşılaştır. Telefondaki uygulamaya bu gerekmez: 20 haneli kodu karşılaştırdıktan sonra sertifikayı kendisi hatırlar.",
+    certNote: "Sayfa şifreli; sertifikasını bu sunucu kendisi oluşturdu. Evdeki bir bilgisayara hiçbir kurum kefil olmadığı için tarayıcı onu tanımadığını söyler. Kendi ağında devam edebilirsin: “Gelişmiş”, sonra “İlerle”. Bunun gerçekten bu sunucu olduğundan emin olmak için tarayıcıdaki sertifikanın SHA-256 değerini, sunucuda “python -m raccontami_sync.readers pair” komutunun gösterdiğiyle karşılaştır. Uygulamaya bu gerekmez: 20 haneli kodu karşılaştırdıktan sonra sertifikayı kendisi hatırlar.",
     certMore: "Daha fazla bilgi ve uyarısız bir adres için",
+    skip: "İçeriğe geç", navLabel: "Bu sayfanın bölümleri", navBooks: "Kitaplar",
+    pillStart: "Bağlanıyor…", pillWorking: "Çalışıyor", pillHeld: "Beklemede", pillReady: "Bağlı", pillLost: "Yeniden bağlanıyor…",
+    themeLabel: "Tema", themeAuto: "Otomatik", themeLight: "Açık", themeDark: "Koyu", langLabel: "Bu sayfanın dili",
+    noneHead: "Yapılacak bir şey yok", percent: "%{0}", booksUsed: "Kitaplar: {0}", booksFree: "Diskte boş: {0}",
+    findBook: "Kitap bul", findNotes: "Notları olan bir kitap bul", found: "{1} kitaptan {0} tanesi", foundNone: "“{0}” ile eşleşen kitap yok.",
+    cancel: "İptal", close: "Kapat", addNamed: "{0} ekle", renameNamed: "Yeniden adlandır: {0}",
+    copyByHand: "Bu tarayıcı kopyalamadı. Metin seçili: oradan kopyala.",
+    alsoReaderData: "Kitaplığını, okuma konumlarını, notlarını ve gruplarını da bu bilgisayardan sil. Bu geri alınamaz.",
+    alsoVoice: "{0} sesini de sil ({1}). Artık başka hiçbir dil kullanmıyor ve onu yalnızca kurulum programı yeniden ekleyebilir.",
+    seeVersions: "Sürümleri GitHub'da gör",
   },
 };
 
@@ -514,18 +775,44 @@ function t(key, ...values) {
 }
 
 for (const e of document.querySelectorAll("[data-t]")) e.textContent = t(e.dataset.t);
+for (const e of document.querySelectorAll("[data-t-label]")) e.setAttribute("aria-label", t(e.dataset.tLabel));
+for (const e of document.querySelectorAll("[data-t-placeholder]")) e.placeholder = t(e.dataset.tPlaceholder);
 for (const code of Object.keys(TEXTS)) {
   const b = document.createElement("button");
   b.type = "button";
   b.textContent = TEXTS[code].name;
   b.lang = code;
-  if (code === LANG) b.setAttribute("aria-current", "true");
+  b.setAttribute("aria-pressed", String(code === LANG));
   b.addEventListener("click", () => {
     try { localStorage.setItem(LANG_KEY, code); } catch (e) { /* stays as the browser says */ }
     location.reload();
   });
   $("langs").append(b);
 }
+
+function showTheme() {
+  for (const b of document.querySelectorAll("[data-theme-choice]")) {
+    b.setAttribute("aria-pressed", String(b.dataset.themeChoice === themeChoice()));
+  }
+}
+for (const b of document.querySelectorAll("[data-theme-choice]")) {
+  b.addEventListener("click", () => {
+    const choice = b.dataset.themeChoice;
+    try { if (choice === "auto") localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, choice); }
+    catch (e) { /* for this visit only */ }
+    applyTheme(choice);
+    for (const x of document.querySelectorAll("[data-theme-choice]")) x.setAttribute("aria-pressed", String(x === b));
+  });
+}
+darkOutside.addEventListener("change", () => applyTheme(themeChoice()));
+showTheme();
+
+// The theme and the language are at the top where there is room, at the end of the page on a phone: moved, not only
+// drawn elsewhere, so the keyboard meets them where the eye does.
+const roomy = window.matchMedia("(min-width: 960px)");
+const placePrefs = () => (roomy.matches ? $("intro") : document.querySelector("footer")).append($("prefs"));
+roomy.addEventListener("change", placePrefs);
+placePrefs();
 
 async function api(method, path, json) {
   const headers = { Authorization: "Bearer " + token };
@@ -574,6 +861,111 @@ function stateText(j) {
   }
 }
 
+// ---- The bar at the top: a link for each part that is shown, with how many things it holds
+const partLink = id => document.querySelector('#nav [data-part="' + id + '"]');
+
+function showPart(id, shown) {
+  $(id).hidden = partLink(id).hidden = !shown;
+}
+
+function setCount(id, n) {
+  const at = partLink(id).querySelector(".n");
+  at.textContent = n ? count(n) : "";
+  at.hidden = !n;
+}
+
+for (const a of document.querySelectorAll("#nav a")) {
+  a.addEventListener("click", ev => {  // the address stays as it is: "#languages" in it means "add a language" (toLanguages)
+    ev.preventDefault();
+    const head = $(a.hash.slice(1));
+    head.focus({ preventScroll: true });
+    head.scrollIntoView();
+  });
+}
+
+// The part being read: the last one whose heading has reached the bar, or the last of all at the end of the page
+let partShown = null;
+function markPart() {
+  const links = [...document.querySelectorAll("#nav a:not([hidden])")];
+  const line = document.querySelector("header").getBoundingClientRect().bottom + 90;
+  const atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2 && window.scrollY > 0;
+  const now = atEnd ? links[links.length - 1]
+                    : links.filter(a => $(a.dataset.part).getBoundingClientRect().top <= line).pop() || links[0];
+  for (const a of links) { if (a === now) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current"); }
+  if (now && now !== partShown) {  // on a phone the links are wider than the screen
+    const nav = $("nav");
+    if (nav.scrollWidth > nav.clientWidth) nav.scrollLeft = now.offsetLeft - (nav.clientWidth - now.offsetWidth) / 2;
+  }
+  partShown = now;
+}
+let marking = false;
+function markSoon() {
+  if (marking) return;
+  marking = true;
+  requestAnimationFrame(() => { marking = false; markPart(); });
+}
+window.addEventListener("scroll", markSoon, { passive: true });
+window.addEventListener("resize", markSoon);
+
+// What the server is doing, in a word: "start" until it has answered once
+let doing = "start";
+function showPill() {
+  const is = lostAt !== null ? "lost" : doing, pill = $("pill");
+  const text = t({ start: "pillStart", working: "pillWorking", held: "pillHeld", ready: "pillReady", lost: "pillLost" }[is]);
+  pill.dataset.is = is;
+  if (pill.textContent !== text) pill.textContent = text;  // it is read aloud when it changes, not at every look
+}
+
+// ---- Questions, in a window of the page. Resolves to null for no (also Esc), else to { text, ticked }: always await it.
+// [checks]: things that may be done besides, unticked at first; [field]: a text to ask for. The keyboard starts on
+// Cancel, or in the field, and goes back to the button pressed, or to the heading of its part if that is gone.
+function ask({ title, text, yes, danger, checks, field }) {
+  const d = $("ask");
+  if (d.open) return Promise.resolve(null);
+  const from = document.activeElement, part = from && from.closest("section");
+  $("askTitle").textContent = title;
+  $("askText").textContent = text || "";
+  const boxes = (checks || []).map(words => {
+    const label = el("label", null, "check"), box = el("input");
+    box.type = "checkbox";
+    label.append(box, el("span", words));
+    $("askChecks").append(label);
+    return box;
+  });
+  let input = null;
+  $("askField").hidden = !field;
+  if (field) {
+    const label = el("label", field.label);
+    input = el(field.long ? "textarea" : "input");
+    if (field.long) input.rows = 4; else { input.type = "text"; input.maxLength = 60; input.autocomplete = "off"; }
+    input.id = label.htmlFor = "askInput";
+    input.required = !!field.required;
+    input.value = field.value || "";
+    $("askField").append(label, input);
+  }
+  $("askYes").textContent = yes;
+  $("askYes").classList.toggle("danger", !!danger);
+  d.returnValue = "";
+  d.showModal();
+  (input || $("askNo")).focus();
+  if (input && !field.long) input.select();
+  return new Promise(answer => d.addEventListener("close", () => {
+    const said = d.returnValue === "yes" ? { text: input ? input.value : "", ticked: boxes.map(b => b.checked) } : null;
+    $("askChecks").replaceChildren();
+    $("askField").replaceChildren();
+    const back = from && from.isConnected && from !== document.body ? from : part && part.querySelector("h2");
+    if (back) back.focus({ preventScroll: true });
+    answer(said);
+  }, { once: true }));
+}
+$("askNo").addEventListener("click", () => $("ask").close());
+
+// Before something is deleted. The first paragraph of [message] is the question, the rest what it means.
+function sure(message, yes, checks) {
+  const [title, ...rest] = message.split("\n\n");
+  return ask({ title, text: rest.join("\n\n"), yes, danger: true, checks });
+}
+
 // One line at the top for what the reader must know now: the server is gone (then what is shown
 // below is old, and is dimmed and cannot be pressed), or the last thing asked for was refused.
 let refused = "", lostAt = null;
@@ -581,13 +973,15 @@ let refused = "", lostAt = null;
 function showNotice() {
   const lost = lostAt !== null;
   const text = lost ? t("lost", lostAt) + ($("content").hidden ? "" : t("lostBelow")) + t("lostRetry") : refused;
-  $("notice").textContent = text;
+  if ($("noticeText").textContent !== text) $("noticeText").textContent = text;
   $("notice").hidden = !text;
+  $("noticeClose").hidden = lost;  // that one goes by itself, when the server is back
+  showPill();
   $("work").classList.toggle("stale", lost);
   $("work").inert = lost;
 }
 
-// A refusal is read once: it leaves after a while or at a tap, so it does not cover the page for good.
+// A refusal is read once: it leaves after a while or with its button, so it does not cover the page for good.
 let refusedTimer = null;
 function setRefused(message) {
   clearTimeout(refusedTimer);
@@ -601,10 +995,16 @@ function showSignIn(message) {
   lostAt = null;
   setRefused("");
   admin = null;  // the next token may be another reader's: nothing of this one's stays on the page
-  booksKey = booksShape = "";
+  booksKey = booksShape = factsShape = "";
+  booksBytes = 0;
   notesShown = languagesShown = false;
+  $("findBook").value = $("findNotes").value = "";
   $("readers").replaceChildren();
-  $("content").hidden = true;
+  for (const id of ["booksPart", "notesPart", "langPart", "readersPart"]) showPart(id, false);
+  if ($("ask").open) $("ask").close();
+  document.title = "Lùccica" + t("titleRest");
+  $("subtitle").textContent = t("subtitleDefault");
+  $("content").hidden = $("nav").hidden = $("pill").hidden = true;
   $("signin").hidden = false;
   $("tokenError").hidden = !message;
   $("tokenError").textContent = message || "";
@@ -612,14 +1012,18 @@ function showSignIn(message) {
   $("token").select();  // what was typed stays, to be corrected instead of typed again
 }
 
-function actionButton(label, cls, run) {
+// While it works the button does nothing more, but it is not disabled: that would take the keyboard away from it.
+// [act]: what it does, to find the same button again when its card is built again.
+function actionButton(label, cls, run, act) {
   const b = el("button", label, cls);
   b.type = "button";
+  if (act) b.dataset.act = act;
   b.addEventListener("click", async () => {
-    b.disabled = true;
+    if (b.getAttribute("aria-disabled") === "true") return;
+    b.setAttribute("aria-disabled", "true");
     setRefused("");
     try { await run(); } catch (e) { setRefused(e.message); }
-    b.disabled = false;  // the question may have been answered with no: the button must work again
+    b.removeAttribute("aria-disabled");  // the question may have been answered with no: the button must work again
     refresh();
   });
   return b;
@@ -636,9 +1040,13 @@ function shapeOf(j) {
 
 function setProgress(c, j) {
   const pct = Math.round(j.progress * 100);
-  c.numbers.textContent = pct + " %" + (j.etaSeconds != null ? " · " + timeLeft(j.etaSeconds) : "");
+  const begun = pct > 0 || j.state === "running";  // a job that waits for its first turn has nothing to measure yet
+  c.pct.textContent = begun ? t("percent", pct) : "";
+  c.eta.textContent = timeLeft(j.etaSeconds);
+  c.bar.hidden = !begun;
   c.fill.style.width = pct + "%";
   c.bar.setAttribute("aria-valuenow", pct);
+  c.bar.setAttribute("aria-valuetext", [t("percent", pct), timeLeft(j.etaSeconds)].filter(Boolean).join(", "));
   const d = j.details || {};
   c.live.pieces(d.piecesTotal ? t("piecesOf", count(d.piecesDone || 0), count(d.piecesTotal))
                 : d.piecesDone ? t("piecesMade", count(d.piecesDone)) : "");
@@ -659,7 +1067,7 @@ function size(bytes) {
 
 const nameOf = j => (j.details || {}).title || t(j.kind === "narrate" ? "noNameNarr" : "noNameSync");
 
-// Facts are open on a wide screen and folded on a phone, until the reader chooses; the choice is
+// The facts of what is being made are open on a wide screen; the others, and all on a phone, are folded until the reader chooses; the choice is
 // kept when a card is built again.
 const factsOpen = new Map(); // job id -> what the reader chose
 const wide = () => window.matchMedia("(min-width: 700px)").matches;
@@ -681,6 +1089,16 @@ function liveFact(dl, name) {
   return value => { dd.textContent = value; dt.hidden = dd.hidden = !value; };
 }
 
+// What the keyboard was on, in a card built again: the same thing, or Continue where Hold was and the other way round.
+// Never another button: a key pressed at that moment would do what nobody chose.
+function sameIn(card, had) {
+  const { act, power } = had.dataset;
+  if (had.tagName === "SUMMARY") return card.querySelector("summary");
+  if (power) return card.querySelector('[data-power="' + power + '"]');
+  return act && (card.querySelector('[data-act="' + act + '"]')
+                 || card.querySelector({ hold: '[data-act="continue"]', continue: '[data-act="hold"]' }[act] || "[data-none]"));
+}
+
 function showJobs(list) {
   const box = $("jobs");
   for (const id of [...cards.keys()]) if (!list.some(j => j.id === id)) { cards.get(id).card.remove(); cards.delete(id); }
@@ -690,7 +1108,11 @@ function showJobs(list) {
     if (!c || c.shape !== shape) {
       const fresh = jobCard(j);
       fresh.shape = shape;
-      if (c) c.card.replaceWith(fresh.card);
+      if (c) {
+        const had = c.card.contains(document.activeElement) ? document.activeElement : null;
+        c.card.replaceWith(fresh.card);
+        if (had) (sameIn(fresh.card, had) || $("workHead")).focus({ preventScroll: true });
+      }
       cards.set(j.id, c = fresh);
     }
     setProgress(c, j);
@@ -733,14 +1155,18 @@ function powerChoice(j, at) {
 }
 
 function jobCard(j) {
-  const card = el("div", null, "card");
-  const head = el("div", null, "row");
-  const numbers = el("span", "", "muted");
-  head.append(el("span", stateText(j), "state"), numbers);
+  const card = el("article", null, "card job " + j.state);
   const d = j.details || {};
   const narration = j.kind === "narrate";
-  card.append(head, el("h3", nameOf(j)));
-  if (!d.title) card.append(el("p", t("noNameNote"), "muted small"));
+  const head = el("div", null, "row"), main = el("div", null, "job-main"), name = el("div"), numbers = el("div", null, "numbers");
+  const pct = el("span", "", "pct"), eta = el("span", "", "muted");
+  head.append(el("span", stateText(j), "badge " + j.state),
+              el("span", [t(narration ? "narration" : "audiobook"), d.device ? t("fromDevice", d.device) : null].filter(Boolean).join(" · "), "muted small"));
+  name.append(el("h3", nameOf(j)));
+  if (!d.title) name.append(el("p", t("noNameNote"), "muted small"));
+  numbers.append(pct, eta);
+  main.append(name, numbers);
+  card.append(head, main);
   const bar = el("div", null, "bar"), fill = el("div");
   bar.setAttribute("role", "progressbar");
   bar.setAttribute("aria-label", t("progressOf", nameOf(j)));
@@ -754,11 +1180,14 @@ function jobCard(j) {
   if (j.state === "failed" && whyFailed(j)) card.append(el("p", whyFailed(j), "hint"));
   const buttons = el("div", null, "row");
   const at = "/v1/jobs/" + encodeURIComponent(j.id);
-  if (j.can.continue) buttons.append(actionButton(t("continue"), "primary", () => api("POST", at + "/continue")));
-  if (j.can.hold) buttons.append(actionButton(t("hold"), "", () => api("POST", at + "/hold")));
+  if (j.can.continue) buttons.append(actionButton(t("continue"), "primary", () => api("POST", at + "/continue"), "continue"));
+  if (j.can.hold) buttons.append(actionButton(t("hold"), "", () => api("POST", at + "/hold"), "hold"));
   if (j.can.delete) buttons.append(actionButton(t("delete"), "danger", async () => {
-    if (confirm(t(narration ? "confirmNarr" : "confirmSync"))) await api("DELETE", at + forEveryone());
-  }));
+    if (!await sure(t(narration ? "confirmNarr" : "confirmSync", nameOf(j)), t("delete"))) return;
+    await api("DELETE", at + forEveryone());
+    await refresh();
+    if (document.activeElement === document.body) $("workHead").focus({ preventScroll: true });  // the button went with its job
+  }, "delete"));
   if (buttons.childElementCount) card.append(buttons);
   else if (j.state === "running") card.append(el("p", t("syncBusy"), "muted small why"));
   if (j.state === "held") card.append(el("p", t(j.can.continue ? "heldNote" : "heldNoteFirst"), "muted small why"));
@@ -767,7 +1196,7 @@ function jobCard(j) {
   }
   const more = el("details", null, "more");
   more.append(el("summary", t("details")));
-  more.open = factsOpen.has(j.id) ? factsOpen.get(j.id) : wide();
+  more.open = factsOpen.has(j.id) ? factsOpen.get(j.id) : wide() && j.state === "running";
   more.addEventListener("toggle", () => factsOpen.set(j.id, more.open));
   const dl = el("dl", null, "facts");
   fact(dl, t("fWhat"), t(narration ? "whatNarr" : "whatSync"));
@@ -783,7 +1212,7 @@ function jobCard(j) {
   if (j.state === "failed" && j.error) fact(dl, t("fError"), j.error);
   more.append(dl);
   card.append(more);
-  return { card, numbers, fill, bar, ready, live };
+  return { card, pct, eta, fill, bar, ready, live };
 }
 
 // the server names a story's language in English
@@ -797,13 +1226,47 @@ let booksShape = "";
 let booksList = []; // what "Delete all" deletes: the list as last shown
 let booksKey = "";  // what the last request was made for
 let booksAsked = 0;
-let pressedAt = null;  // the place of the Delete being worked: a button that works is disabled, and that takes the keyboard
+let pressedAt = null;  // the place of the Delete being worked: some browsers do not give a pressed button the keyboard
+let booksBytes = 0;
+
+// The space the books take beside what is still free on the disk, asked with every look
+function showSpace() {
+  const free = lastHealth ? lastHealth.freeBytes : null;
+  $("booksMeter").hidden = free == null || !booksBytes;
+  if (free == null || !booksBytes) return;
+  $("booksFill").style.width = 100 * booksBytes / (booksBytes + free) + "%";
+  $("booksUsed").textContent = t("booksUsed", size(booksBytes));
+  $("booksFree").textContent = t("booksFree", size(free));
+  $("booksFree").className = free < LITTLE ? "low" : "muted";
+}
+const LITTLE = 10 * 1073741824;
+
+// Finding a line in a long list: by any part of what it says, with or without capitals and accents. The field is
+// there when the list is longer than a look; "Delete all" is not while it hides some of what would be deleted.
+const plain = s => s.toLocaleLowerCase(LANG).normalize("NFD").replace(/\p{M}/gu, "").replace(/ı/g, "i");
+function find(field, list, said) {
+  const rows = [...$(list).children], typed = $(field).value.trim(), want = plain(typed);
+  let shown = 0;
+  for (const row of rows) {
+    row.hidden = !plain(row.firstElementChild.textContent).includes(want);
+    if (!row.hidden) shown++;
+  }
+  $(field).closest(".find").hidden = rows.length < 6 && !want;
+  $(said).textContent = !want ? "" : shown ? t("found", count(shown), count(rows.length)) : t("foundNone", typed);
+}
+function findBooks() {
+  find("findBook", "books", "booksFound");
+  $("booksAll").hidden = booksList.length < 2 || !!$("findBook").value.trim();  // one is deleted with its own button
+}
+const findNotes = () => find("findNotes", "notes", "notesFound");
+$("findBook").addEventListener("input", findBooks);
+$("findNotes").addEventListener("input", findNotes);
 
 const bookName = b => b.title || t(b.kind === "narration" ? "noNameNarr" : "noNameSync");
 
 function bookLine(b) {
   return [t(b.kind === "audiobook" ? "audiobook" : b.kind === "narration" ? "narration" : "textOnly"),
-          b.lang ? displayName({ code: b.lang, name: b.lang }) : null, size(b.bytes), b.device ? t("fromDevice", b.device) : null,
+          b.lang ? displayName({ code: b.lang, name: b.lang }) : null, b.device ? t("fromDevice", b.device) : null,
           b.at ? when(b.at) : null, b.stories.length ? t("fetchable") : null].filter(Boolean).join(" · ");
 }
 
@@ -828,8 +1291,11 @@ function confirmText(list, bytes) {
 function showBooks(data) {
   const list = data.books;
   booksList = list;
-  $("booksHead").hidden = $("booksCard").hidden = list.length === 0;
-  $("booksAll").hidden = list.length < 2;  // one is deleted with its own button
+  booksBytes = data.bytes;
+  showPart("booksPart", list.length > 0);
+  setCount("booksPart", list.length);
+  showSpace();
+  if (!list.length) $("findBook").value = "";
   $("deleteBooks").textContent = t("deleteAll", count(list.length));
   const shape = JSON.stringify(data);
   if (shape === booksShape) return;
@@ -838,24 +1304,30 @@ function showBooks(data) {
     + (data.bytes ? t("taking", size(data.bytes)) : ".");
   const box = $("books");
   // a deleted book takes its button with it: the keyboard goes to the next one, else the one before
-  const held = box.contains(document.activeElement) ? [...box.children].indexOf(document.activeElement.closest(".done-row")) : -1;
+  const held = box.contains(document.activeElement) ? [...box.children].filter(row => !row.hidden).indexOf(document.activeElement.closest("li")) : -1;
   const at = pressedAt ?? held;
   box.replaceChildren();
-  for (const [i, b] of list.entries()) {
-    const row = el("div", null, "done-row"), text = el("div");
+  const largest = Math.max(...list.map(b => b.bytes), 1);
+  for (const b of list) {
+    const row = el("li"), text = el("div"), space = el("div", null, "space"), bar = el("div", null, "bar"), fill = el("div");
     text.append(el("div", bookName(b), "state"), el("div", bookLine(b), "muted small"));
+    fill.style.width = 100 * b.bytes / largest + "%";  // beside the largest book here
+    bar.setAttribute("aria-hidden", "true");
+    bar.append(fill);
+    space.append(el("span", size(b.bytes)), bar);
     const button = actionButton(t("delete"), "danger", async () => {
-      if (!confirm(confirmText([b], b.bytes))) return;
-      pressedAt = i;
+      if (!await sure(confirmText([b], b.bytes), t("delete"))) return;
+      pressedAt = [...box.children].filter(r => !r.hidden).indexOf(row);
       try { await deleteBook(b); await loadBooks(); } finally { pressedAt = null; }
     });
     button.setAttribute("aria-label", t("deleteNamed", bookName(b)));
-    row.append(text, button);
+    row.append(text, space, button);
     box.append(row);
   }
+  findBooks();
   if (at >= 0) {
-    const next = box.children[Math.min(at, box.children.length - 1)];
-    (next ? next.querySelector("button") : $("workHead")).focus();
+    const left = [...box.children].filter(row => !row.hidden), next = left[Math.min(at, left.length - 1)];
+    (next ? next.querySelector("button") : $(list.length ? "booksHead" : "workHead")).focus({ preventScroll: true });
   }
 }
 
@@ -874,18 +1346,18 @@ async function loadBooks() {
 let notesShown = false;
 
 function noteRow(b) {
-  const row = el("div", null, "done-row"), text = el("div");
+  const row = el("li"), text = el("div");
   const name = b.title || t("noTitle");
   text.append(el("div", name, "state"),
               el("div", [b.count === 1 ? t("note1") : t("notesN", count(b.count)),
                          b.lang ? displayName({ code: b.lang, name: b.lang }) : null,
                          b.updatedAt ? when(b.updatedAt / 1000) : null].filter(Boolean).join(" · "), "muted small"));
   const button = actionButton(t("delete"), "danger", async () => {
-    if (!confirm(t("confirmNotes", name) + "\n\n" + t("confirmEnd"))) return;
+    if (!await sure(t("confirmNotes", name) + "\n\n" + t("confirmEnd"), t("delete"))) return;
     try { await api("DELETE", "/v1/notes/" + encodeURIComponent(b.key)); }
     catch (e) { if (e.status !== 404) throw e; }  // gone already: deleted from the other page meanwhile
     await loadNotes();
-    ($("notesCard").hidden ? $("workHead") : $("notesHead")).focus();  // the button went with its book
+    ($("notesPart").hidden ? $("workHead") : $("notesHead")).focus();  // the button went with its book
   });
   button.setAttribute("aria-label", t("deleteNamed", name));
   row.append(text, button);
@@ -896,8 +1368,11 @@ async function loadNotes() {
   notesShown = true;
   try {
     const books = (await api("GET", "/v1/notes")).books.filter(b => b.count);  // only delete marks: nothing to show
-    $("notesHead").hidden = $("notesCard").hidden = books.length === 0;
+    showPart("notesPart", books.length > 0);
+    setCount("notesPart", books.reduce((sum, b) => sum + b.count, 0));
+    if (!books.length) $("findNotes").value = "";
     $("notes").replaceChildren(...books.map(noteRow));
+    findNotes();
   } catch (e) {
     notesShown = false;  // the next refresh asks again
   }
@@ -909,7 +1384,6 @@ function showShare(share) {
   for (const b of document.querySelectorAll("[data-share]")) {
     const on = Number(b.dataset.share) === share;
     known = known || on;
-    b.classList.toggle("primary", on);
     b.setAttribute("aria-pressed", String(on));
   }
   $("shareOther").hidden = known;
@@ -931,23 +1405,33 @@ const forEveryone = () => admin ? "?everyone=1" : "";
 
 async function copyText(text, shown) {
   try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* a page over plain http may not */ }
+  const button = document.activeElement;
   getSelection().selectAllChildren(shown);
-  return document.execCommand("copy");  // if this fails too, the text is selected: Ctrl+C
+  const done = document.execCommand("copy");
+  if (done) { getSelection().removeAllRanges(); if (button) button.focus(); }
+  return done;  // if this fails too, the text stays selected, to be copied by hand
 }
 
 function pairField(name, value, copies) {
-  const box = el("div", null, "field"), line = el("div", null, "row"), shown = el(copies ? "code" : "span", value);
-  line.append(shown);
+  const box = el("div", null, "field"), shown = el(copies ? "code" : "span", value);
+  box.append(el("div", name, "muted small"), shown);
   if (copies) {
     const b = el("button", t("copy"));
+    let back = null;
     b.type = "button";
     b.setAttribute("aria-label", t("copy") + ": " + name);
     b.addEventListener("click", async () => {
-      if (await copyText(value, shown)) { b.textContent = t("copied"); setTimeout(() => { b.textContent = t("copy"); }, 2000); }
+      const done = await copyText(value, shown);
+      $("said").textContent = "";
+      if (!done) { setRefused(t("copyByHand")); return; }
+      b.textContent = t("copied");
+      b.classList.add("done");
+      setTimeout(() => { $("said").textContent = name + ": " + t("copied"); }, 50);  // the same words twice are read twice
+      clearTimeout(back);
+      back = setTimeout(() => { b.textContent = t("copy"); b.classList.remove("done"); }, 2000);
     });
-    line.append(b);
+    box.append(b);
   }
-  box.append(el("div", name, "muted small"), line);
   return box;
 }
 
@@ -976,22 +1460,24 @@ function readerRow(r, open) {
     buttons.append(b);
   };
   act(t("readerRename"), "", async () => {
-    const answer = prompt(t("askReaderName"), r.name);
-    if (answer === null) return;
-    await api("PUT", at, { name: answer });
+    const answer = await ask({ title: t("renameNamed", name), yes: t("readerRename"),
+                               field: { label: t("askReaderName"), value: r.name, required: !r.isPrimary } });
+    if (!answer) return;
+    await api("PUT", at, { name: answer.text });
     await loadReaders();
     $("readersHead").focus();
   });
   if (!r.isPrimary) {
     act(t("readerRotate"), "", async () => {
-      if (!confirm(t("confirmRotate", name))) return;
+      if (!await sure(t("confirmRotate", name), t("readerRotate"))) return;
       await api("POST", at + "/rotate");
       await loadReaders(r.id);
       $("readersHead").focus();
     });
     act(t("langRemove"), "danger", async () => {
-      if (!confirm(t("confirmRemoveReader", name))) return;
-      await api("DELETE", at + (confirm(t("confirmRemoveReaderData", name)) ? "?deleteData=1" : ""));
+      const answer = await sure(t("confirmRemoveReader", name), t("langRemove"), [t("alsoReaderData")]);
+      if (!answer) return;
+      await api("DELETE", at + (answer.ticked[0] ? "?deleteData=1" : ""));
       await loadReaders();
       $("readersHead").focus();
     });
@@ -999,7 +1485,9 @@ function readerRow(r, open) {
   top.append(text, buttons);
   const more = el("details", null, "more"), pair = el("div", null, "pair"), fields = el("div", null, "fields");
   more.open = !!open;
-  more.append(el("summary", t("readerConnect")), el("p", t("readerConnectNote"), "muted small"));
+  const summary = el("summary", t("readerConnect"));
+  summary.setAttribute("aria-label", t("readerConnect") + ": " + name);
+  more.append(summary, el("p", t("readerConnectNote"), "muted small note"));
   if (p.qr) pair.append(qrPicture(p.qr, t("qrOf", name)));
   fields.append(pairField(t("fAddress"), p.url || t("noAddress"), !!p.url), pairField(t("tokenHead"), p.token, true));
   if (p.code) fields.append(pairField(t("fCode"), p.code, false));
@@ -1015,8 +1503,10 @@ async function loadReaders(open) {
   let data = null;
   try { data = await api("GET", "/v1/readers"); } catch (e) { if (e.status !== 403) throw e; }
   admin = data !== null;
-  for (const id of ["readersHead", "readersCard", "languages", "langCard", "shareCard"]) $(id).hidden = !admin;
+  for (const id of ["readersPart", "langPart"]) showPart(id, admin);
+  $("shareCard").hidden = !admin;
   if (!admin) return;
+  setCount("readersPart", data.readers.length);
   $("readers").replaceChildren(...data.readers.map(r => readerRow(r, r.id === open)));
   $("readersWarning").textContent = data.warning || "";
   $("readersWarning").hidden = !data.warning;
@@ -1039,6 +1529,15 @@ $("readerForm").addEventListener("submit", async ev => {
 });
 $("cert").hidden = location.protocol !== "https:";
 
+let factsShape = "";
+function showFacts(facts) {  // written again only when one changes, so what is being selected stays selected
+  const shape = JSON.stringify(facts);
+  if (shape === factsShape) return;
+  factsShape = shape;
+  $("facts").replaceChildren();
+  for (const [name, value] of facts) fact($("facts"), name, value);
+}
+
 async function refresh() {
   clearTimeout(timer);
   try {
@@ -1046,13 +1545,19 @@ async function refresh() {
     lastHealth = health;
     if (admin === null) await loadReaders();
     $("signin").hidden = true;
-    $("content").hidden = false;
+    $("content").hidden = $("nav").hidden = $("pill").hidden = false;
     $("token").value = "";  // accepted: no longer needed on the page
     lostAt = null;
-    showNotice();
-    $("subtitle").textContent = health.name ? t("subtitle", health.name) : t("subtitleDefault");
     const shown = jobs.filter(j => j.state !== "done" || j.powerOff);  // a finished book that waits can still be unticked
+    const running = shown.find(j => j.state === "running");
+    doing = running || shown.some(j => j.state === "queued") ? "working" : shown.some(j => j.state === "held") ? "held" : "ready";
+    showNotice();
+    // the tab says how far it is, for who left the page open behind others
+    document.title = (running ? t("percent", Math.round(running.progress * 100)) + " · " : "") + "Lùccica" + t("titleRest");
+    $("subtitle").textContent = health.name ? t("subtitle", health.name) : t("subtitleDefault");
     showJobs(shown);
+    setCount("workPart", shown.length);
+    showSpace();
     const done = jobs.filter(j => j.state === "done");
     const key = JSON.stringify([done.map(j => j.id).sort(), health.library ? [health.library.stories, health.library.bytes] : null]);
     if (key !== booksKey) { booksKey = key; loadBooks(); }
@@ -1065,15 +1570,11 @@ async function refresh() {
     $("holdAll").hidden = canHold < 2;
     $("continueAll").hidden = onHold < 2;
     $("all").hidden = canHold < 2 && onHold < 2;
-    const dl = $("facts");
-    dl.replaceChildren();
-    fact(dl, t("fName"), health.name);
-    fact(dl, t("fGpu"), health.gpu || t("gpuNone"));
-    fact(dl, t("fVoices"), Object.entries(health.narration || {}).map(([lang, v]) => lang + ": " + v).join(", "));
-    if (health.freeBytes != null) {
-      fact(dl, t("fFree"), health.freeBytes < 10 * 1073741824 ? t("freeLow", size(health.freeBytes)) : size(health.freeBytes));
-    }
-    fact(dl, t("fVersion"), health.version);
+    showFacts([
+      [t("fName"), health.name], [t("fGpu"), health.gpu || t("gpuNone")],
+      [t("fVoices"), Object.entries(health.narration || {}).map(([lang, v]) => displayName({ code: lang, name: lang }) + ": " + v).join(", ")],
+      [t("fFree"), health.freeBytes == null ? "" : health.freeBytes < LITTLE ? t("freeLow", size(health.freeBytes)) : size(health.freeBytes)],
+      [t("fVersion"), health.version]]);
     $("check").hidden = !health.latestUrl;
     // a Windows app package is updated by Windows: no check, and the note says so
     $("checkNote").dataset.t = health.updatesBySelf ? "updatesBySelf" : "checkNote";
@@ -1086,6 +1587,8 @@ async function refresh() {
     if (lostAt === null) lostAt = new Date().toLocaleTimeString(LANG, { hour: "2-digit", minute: "2-digit" });
     showNotice();
   }
+  markSoon();
+  clearTimeout(timer);  // two looks at once must not become two for ever
   timer = setTimeout(refresh, 3000);
 }
 
@@ -1122,7 +1625,12 @@ async function checkVersion() {
     }
   } catch (e) {
     out.className = "error";
-    out.textContent = t("checkFailed");
+    out.textContent = t("checkFailed") + " ";
+    const a = el("a", t("seeVersions"));
+    a.href = "https://github.com/alessandrobelli/luccica-server/releases";
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    out.append(a);
   }
   $("check").disabled = false;
 }
@@ -1162,21 +1670,21 @@ $("powerCancel").addEventListener("click", async () => {
 $("deleteBooks").addEventListener("click", async () => {
   const list = booksList;
   const bytes = list.reduce((sum, b) => sum + b.bytes, 0);
-  if (!list.length || !confirm(confirmText(list, bytes))) return;
   const button = $("deleteBooks");
-  button.disabled = true;
+  if (!list.length || button.getAttribute("aria-disabled") === "true" || !await sure(confirmText(list, bytes), t("deleteAll", count(list.length)))) return;
+  button.setAttribute("aria-disabled", "true");
   setRefused("");
   try {
     for (const b of list) await deleteBook(b);
   } catch (e) { setRefused(e.message); }
-  button.disabled = false;
+  button.removeAttribute("aria-disabled");
   await loadBooks();
-  ($("booksAll").hidden ? $("workHead") : button).focus();  // a card that is gone cannot keep it
+  ($("booksPart").hidden ? $("workHead") : $("booksAll").hidden ? $("booksHead") : button).focus();  // a part that is gone cannot keep it
   refresh();
 });
 $("check").addEventListener("click", checkVersion);
 $("showToken").addEventListener("change", () => { $("token").type = $("showToken").checked ? "text" : "password"; });
-$("notice").addEventListener("click", () => setRefused(""));
+$("noticeClose").addEventListener("click", () => setRefused(""));
 $("forget").addEventListener("click", () => {
   token = "";
   try { localStorage.removeItem(KEY); } catch (e) { /* nothing was kept */ }
@@ -1199,19 +1707,19 @@ let langMessage = "";      // the result of the last removal, shown until someth
 let toLanguages = location.hash === "#languages";  // opened from the server's window or icon to add a language
 
 function langRow(r, installedCount) {
-  const row = el("div", null, "done-row"), text = el("div");
+  const row = el("li"), text = el("div"), only = r.installed && installedCount < 2;
   text.append(el("div", displayName(r), "state"),
               el("div", [r.installed ? r.voice || t("langNoVoice") : null, r.narrator === "made" ? t("langMadeHere") : null,
-                         r.tested ? null : t("langNew"), r.bytes ? size(r.bytes) : null].filter(Boolean).join(" · "), "muted small"));
+                         r.tested ? null : t("langNew"), r.bytes ? size(r.bytes) : null, only ? t("langOnly") : null].filter(Boolean).join(" · "), "muted small"));
   row.append(text);
   if (r.installed) {
     const b = actionButton(t("langRemove"), "danger", () => removeLanguage(r));
-    b.setAttribute("aria-label", t("langRemove") + " " + displayName(r));
-    if (installedCount < 2) { b.disabled = true; b.title = t("langOnly"); }
+    b.setAttribute("aria-label", t("langRemove") + ": " + displayName(r));
+    b.disabled = only;
     row.append(b);
   } else if (r.add === "here") {
     const b = actionButton(t("langAdd"), "", () => addLanguage(r));
-    b.setAttribute("aria-label", t("langAdd") + " " + displayName(r));
+    b.setAttribute("aria-label", t("addNamed", displayName(r)));
     row.append(b);
   }
   return row;
@@ -1224,11 +1732,16 @@ async function loadLanguages() {
   lastLanguages = data;
   const rows = data.languages.slice().sort((a, b) => displayName(a).localeCompare(displayName(b), LANG));
   const installed = rows.filter(r => r.installed);
+  setCount("langPart", installed.length);
+  const had = document.activeElement.closest("#langCard li") ? document.activeElement.getAttribute("aria-label") : null;
   $("langInstalled").replaceChildren(...installed.map(r => langRow(r, installed.length)));
   // the others in two groups: those the page adds by itself, and those whose voice only the installer brings
   const others = rows.filter(r => !r.installed), here = others.filter(r => r.add === "here"), rest = others.filter(r => r.add !== "here");
   $("langHereList").replaceChildren(...here.map(r => langRow(r, installed.length)));
   $("langInstallerList").replaceChildren(...rest.map(r => langRow(r, installed.length)));
+  if (had) {  // the same button in its new line, else (a language that has just come or gone) the heading
+    ([...$("langCard").querySelectorAll("li button")].find(b => b.getAttribute("aria-label") === had) || $("languages")).focus({ preventScroll: true });
+  }
   $("langHere").hidden = !here.length;
   $("langInstaller").hidden = !rest.length;
   $("langMore").hidden = !others.length;
@@ -1253,9 +1766,11 @@ async function loadLanguages() {
 
 async function removeLanguage(r) {
   const plan = await api("POST", "/v1/languages/" + encodeURIComponent(r.code) + "/remove", { dryRun: true });
-  if (!confirm(t(plan.shared ? "confirmRemoveLangShared" : "confirmRemoveLang", displayName(r), size(plan.bytes)))) return;
-  const voices = Object.entries(plan.unusedVoices || {})
-    .filter(([, v]) => confirm(t("confirmRemoveVoice", v.label, size(v.bytes)))).map(([k]) => k);
+  const unused = Object.entries(plan.unusedVoices || {});
+  const answer = await sure(t(plan.shared ? "confirmRemoveLangShared" : "confirmRemoveLang", displayName(r), size(plan.bytes)), t("langRemove"),
+                            unused.map(([, v]) => t("alsoVoice", v.label, size(v.bytes))));
+  if (!answer) return;
+  const voices = unused.filter((_, i) => answer.ticked[i]).map(([k]) => k);
   const done = await api("POST", "/v1/languages/" + encodeURIComponent(r.code) + "/remove", { voices });
   langMessage = t("removedLang", displayName(r), size(done.freedBytes || 0));
   await loadLanguages();
@@ -1264,9 +1779,10 @@ async function removeLanguage(r) {
 async function addLanguage(r) {
   let narrator = "";
   if (r.makesNarrator) {
-    const answer = prompt(t("askNarrator", displayName(r)), lastLanguages ? lastLanguages.narrator : "");
-    if (answer === null) return;
-    narrator = answer.trim();
+    const answer = await ask({ title: t("addNamed", displayName(r)), yes: t("langAdd"),
+                               field: { label: t("askNarrator", displayName(r)), value: lastLanguages ? lastLanguages.narrator : "", long: true } });
+    if (!answer) return;
+    narrator = answer.text.trim();
   }
   await api("POST", "/v1/languages/" + encodeURIComponent(r.code) + "/add", { narrator });
   langMessage = "";
@@ -1275,7 +1791,8 @@ async function addLanguage(r) {
   $("langStatus").scrollIntoView({ block: "center" });  // how it goes is said above the list, maybe out of view
 }
 
-if (token) refresh(); else showSignIn("");
+showPill();
+if (token) { $("pill").hidden = false; refresh(); } else showSignIn("");
 </script>
 </body>
 </html>
