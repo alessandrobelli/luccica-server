@@ -206,6 +206,12 @@ class NotesListTest(Folder):
         self.notes.all()[0]["title"] = "mine"
         self.assertEqual("Book", self.notes.all()[0]["title"])
 
+    def test_a_failed_read_is_not_cached(self):
+        self.notes._listed.clear()
+        with mock.patch.object(notes_module, "read_json", return_value=None):
+            self.assertEqual([], self.notes.all())
+        self.assertEqual("Book", self.notes.all()[0]["title"])
+
 
 class BooksTest(Folder):
     def job(self, name: str, content: bytes = b"sound") -> tuple:

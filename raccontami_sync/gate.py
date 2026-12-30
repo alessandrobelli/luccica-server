@@ -93,7 +93,7 @@ class Guesses:
         self._wrong.move_to_end(address)
         if mark not in seen["last"]:
             seen["left"] -= 1
-            seen["last"] = (*seen["last"], mark)[-4:]  # a few old phones in one house
+            seen["last"] = (*seen["last"], mark)[-16:]  # several old devices in one house
         return True
 
     def _forget(self, now: float) -> None:

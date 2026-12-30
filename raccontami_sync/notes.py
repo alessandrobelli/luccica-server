@@ -57,8 +57,12 @@ class Notes:
             for key, s in files:
                 stamp = (s.st_mtime_ns, s.st_size)
                 known = self._listed.get(key)
-                listed[key] = known if known and known[0] == stamp else \
-                    (stamp if now - s.st_mtime_ns > SETTLED else (), _line(self._read(key)))
+                if known and known[0] == stamp:
+                    listed[key] = known
+                else:
+                    line = _line(self._read(key))
+                    if line is not None:
+                        listed[key] = (stamp if now - s.st_mtime_ns > SETTLED else (), line)
             self._listed = listed
             books = [dict(line) for _stamp, line in listed.values() if line is not None]
         return sorted(books, key=lambda b: (-b["updatedAt"], b["key"]))

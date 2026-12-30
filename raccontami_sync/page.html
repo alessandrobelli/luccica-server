@@ -139,7 +139,7 @@ applyTheme(themeChoice());
   .job .bar { margin: -2px 0 16px; }
   .job.held .bar div, .job.failed .bar div { background: var(--muted); }
   .why { margin: 0 0 12px; }
-  .hint { margin: 0 0 14px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--page); }
+  .hint { margin: 0 0 14px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--page); overflow-wrap: anywhere; }
   .job .row + .why { margin: 10px 0 0; }
   .empty { padding: 32px 28px; }
   .empty p { margin-top: 6px; max-width: 58ch; }
@@ -554,6 +554,7 @@ const TEXTS = {
     alsoReaderData: "Also delete their library, reading positions, notes and groups from this computer. This cannot be undone.",
     alsoVoice: "Also delete the voice {0} ({1}). No other language uses it any more, and only the installer can add it again.",
     seeVersions: "See the versions on GitHub",
+    tooManyTries: "Too many wrong tokens. Wait a moment and try again.",
   },
   it: {
     name: "Italiano", titleRest: " server",
@@ -564,7 +565,7 @@ const TEXTS = {
     work: "Lavori", holdAll: "Metti tutto in sospeso", continueAll: "Riprendi quello che è in sospeso",
     none: "Nessuna storia è in attesa o in lavorazione. Mandane una dall'app: crea una storia e scegli di sincronizzarla o narrarla su questo server.",
     booksHead: "Libri su questo computer", thisServer: "Server", forget: "Dimentica il token in questo browser",
-    booksNote: "Un dispositivo ha la sua copia di una storia dopo averla scaricata. Un libro tenuto qui viene restituito subito se la stessa storia viene mandata di nuovo; se lo cancelli, verrebbe rifatto.",
+    booksNote: "Un dispositivo ha la sua copia di una storia dopo averla scaricata. Un libro tenuto qui viene restituito subito se la stessa storia viene mandata di nuovo; se lo cancelli, verrà rifatto.",
     left1: "manca circa un minuto", leftMin: "mancano circa {0} min", leftH: "mancano circa {0} h {1} min",
     min: "{0} min", hmin: "{0} h {1} min",
     stage_decode: "leggo l'audio", stage_transcribe: "ascolto", stage_match: "confronto con il testo",
@@ -653,6 +654,7 @@ const TEXTS = {
     alsoReaderData: "Elimina da questo computer anche la sua biblioteca, le sue posizioni di lettura, le sue note e i suoi gruppi. Non si può annullare.",
     alsoVoice: "Elimina anche la voce {0} ({1}). Nessun'altra lingua la usa più, e solo il programma di installazione può aggiungerla di nuovo.",
     seeVersions: "Vedi le versioni su GitHub",
+    tooManyTries: "Troppi token sbagliati. Aspetta un momento e riprova.",
   },
   tr: {
     name: "Türkçe", titleRest: " sunucusu",
@@ -752,6 +754,7 @@ const TEXTS = {
     alsoReaderData: "Kitaplığını, okuma konumlarını, notlarını ve gruplarını da bu bilgisayardan sil. Bu geri alınamaz.",
     alsoVoice: "{0} sesini de sil ({1}). Artık başka hiçbir dil kullanmıyor ve onu yalnızca kurulum programı yeniden ekleyebilir.",
     seeVersions: "Sürümleri GitHub'da gör",
+    tooManyTries: "Çok fazla yanlış token. Biraz bekle ve yeniden dene.",
   },
 };
 
@@ -996,9 +999,14 @@ function showSignIn(message) {
   setRefused("");
   admin = null;  // the next token may be another reader's: nothing of this one's stays on the page
   booksKey = booksShape = factsShape = "";
+  booksAsked++;
   booksBytes = 0;
   notesShown = languagesShown = false;
   $("findBook").value = $("findNotes").value = "";
+  $("jobs").replaceChildren();
+  $("books").replaceChildren();
+  $("notes").replaceChildren();
+  $("facts").replaceChildren();
   $("readers").replaceChildren();
   for (const id of ["booksPart", "notesPart", "langPart", "readersPart"]) showPart(id, false);
   if ($("ask").open) $("ask").close();
@@ -1584,6 +1592,11 @@ async function refresh() {
     if (!languagesShown && admin) loadLanguages();  // once when the page opens; then after each change
   } catch (e) {
     if (e.status === 401) { showSignIn(token ? t("badToken") : ""); return; }
+    if (e.status === 429) {
+      if ($("content").hidden) showSignIn(t("tooManyTries"));
+      else setRefused(t("tooManyTries"));
+      return;
+    }
     if (lostAt === null) lostAt = new Date().toLocaleTimeString(LANG, { hour: "2-digit", minute: "2-digit" });
     showNotice();
   }

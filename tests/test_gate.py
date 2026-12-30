@@ -212,6 +212,11 @@ class GuessesTest(unittest.TestCase):
     def test_several_apps_with_old_tokens_in_one_house_never_wait(self):
         self.assertEqual({401}, {self.guess(n % 4) for n in range(100)})
 
+    def test_eight_apps_with_old_tokens_in_one_house_never_wait(self):
+        guesses = Guesses(burst=10, every=2.0, most=50, clock=lambda: self.now, log=self.said.append)
+        g = gate(guesses=guesses)
+        self.assertEqual({401}, {ask(g, headers=wrong(n % 8), client=("10.0.0.1", 1))[0] for n in range(100)})
+
     def test_a_request_without_a_token_is_no_guess(self):
         [ask(self.gate) for _ in range(100)]
         self.assertEqual(200, self.right())
