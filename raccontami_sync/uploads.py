@@ -22,7 +22,16 @@ from pathlib import Path
 from .disk import DISK_FULL, free_bytes, full_as
 
 PIECE_LIMIT = 16 * 1024 ** 2  # the largest piece taken in one request
-_ID = re.compile(r"^[0-9a-f]{24}$")
+_ID = re.compile(r"^[0-9a-f]{24}\Z")  # not "$", which lets a line break follow
+_SUFFIX = re.compile(r"\.[a-z0-9]{1,8}")
+PIECE_TOO_LARGE = "The piece is larger than the server takes at once."
+
+
+def audio_suffix(name: str) -> str:
+    """The kind of audio, from the file's name (".m4b"); ".mp3" when it has none, or one that is no kind of file: it
+    becomes part of a file's name here, and on Windows "a.mp3:x" would be a hidden part of the file a.mp3."""
+    suffix = Path(name).suffix.lower()
+    return suffix if _SUFFIX.fullmatch(suffix) else ".mp3"
 
 
 class UploadError(Exception):
@@ -83,7 +92,7 @@ class Uploads:
             if offset != received:
                 raise UploadError(409, f"The server has {received} bytes of this upload: send from there.")
             if len(piece) > PIECE_LIMIT:
-                raise UploadError(413, "The piece is larger than the server takes at once.")
+                raise UploadError(413, PIECE_TOO_LARGE)
             if received + len(piece) > data["size"]:
                 raise UploadError(400, "The piece goes past the end of the file.")
             with full_as(UploadError):
@@ -97,8 +106,7 @@ class Uploads:
         return self.view(uid)
 
     def suffix(self, uid: str) -> str:
-        """The kind of audio, from the file's name (".m4b"); ".mp3" when it has none."""
-        return Path(self._info(uid)["name"] or "audio.mp3").suffix.lower() or ".mp3"
+        return audio_suffix(self._info(uid)["name"])
 
     def complete_file(self, uid: str) -> Path:
         """The whole file, once every byte has arrived."""

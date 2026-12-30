@@ -45,6 +45,7 @@ LOCK_TRIES = 500  # the same for a change another program is making: several can
 SETTLED = 2_000_000_000  # nanoseconds: two changes closer than a drive's clock can tell apart look like one
 MAX_NAME = 60
 MAX_READERS = 100
+HIDDEN_FROM = 12  # characters: see Readers.hide
 ID = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?")  # with fullmatch: a folder's name, so nothing else gets through
 _TOKEN = re.compile(r"[\x21-\x7e]{16,128}")
 # names Windows keeps for itself, with or without an ending: a folder cannot have them
@@ -225,6 +226,14 @@ class Readers:
             if secrets.compare_digest(authorization, f"Bearer {reader.token}".encode()):
                 found = reader
         return found
+
+    def hide(self, text: str) -> str:
+        """[text] without anybody's token, for a log. A very short one, chosen by hand, stays: it could be part of any word.
+        Without the lock and without reading the file: a line is also logged while either is in use."""
+        for token in (self.token, *(r["token"] for r in self._extra)):
+            if len(token) >= HIDDEN_FROM:
+                text = text.replace(token, "[token]")
+        return text
 
     def get(self, reader_id: str) -> Reader:
         found = next((r for r in self.all() if r.id == reader_id), None)

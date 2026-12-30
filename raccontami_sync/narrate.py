@@ -473,7 +473,7 @@ def run(models: Models, job: Path, data: Path, progress: Progress, stop=lambda: 
                      engine=engine)
         body = res.to_json()
         body["partial"] = {"release": nxt, "toToken": to_token}
-        (job / f"partial-{nxt}.json").write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
+        write_json(job / f"partial-{nxt}.json", body)  # whole or not there: it is sent as it is
         release = nxt
         write_json(rel_file, {"release": nxt, "audioSeconds": round(seconds, 1), "toToken": to_token})
         for old in job.glob("partial-*.*"):  # keep this part and the one before (it may be downloading)

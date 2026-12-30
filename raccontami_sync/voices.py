@@ -32,7 +32,7 @@ from pathlib import Path
 from . import languages, paths
 from .jsonfile import read_json, write_json
 
-SAFE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,59}$")
+SAFE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,59}\Z")  # not "$", which lets a line break follow
 DEFAULTS = "default_voices.json"
 MAX_DESCRIPTION = 300  # characters of a voice described in words
 DESIGN_TIMINGS = "design_timings.json"  # in <data>/voices: how long the last designs took, by voice model and card

@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import os
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -165,16 +166,57 @@ class Aligner:
 MAX_AUDIO_HOURS = 40  # decoded audio is held in memory, about 230 MB an hour
 
 
+# what ffmpeg may take a file for. Without this a "book" that is a playlist in disguise makes it open the other files the
+# playlist names: any of this computer, or on Windows of another one
+AUDIO_FORMATS = ("aa,aac,ac3,adts,aiff,amr,amrnb,amrwb,ape,asf,au,avi,caf,dsf,dts,dtshd,eac3,flac,flv,gsm,iff,matroska,mlp,mov,mp3,"
+                 "mpc,mpc8,mpeg,mpegts,nut,ogg,oma,qcp,rm,shn,tak,truehd,tta,voc,w64,wav,wv")
+DECODE_TIMEOUT_S = 2 * 3600
+_PIECE = 16 * 1024 ** 2
+
+
 def decode(path: Path) -> np.ndarray:
     # a small file can claim to be hundreds of hours long: stop ffmpeg just past the limit
     # and refuse, so one upload cannot use up the memory (and again at every restart)
     limit = MAX_AUDIO_HOURS * 3600
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-t", str(limit + 60),
-                          "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"],
-                         check=True, capture_output=True, timeout=2 * 3600).stdout
-    if len(raw) >= limit * SR * 4:  # float32 mono
+    argv = ["ffmpeg", "-v", "error", "-format_whitelist", AUDIO_FORMATS, "-i", str(path), "-t", str(limit + 60),
+            "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"]
+    pieces: list[bytes | None] = []
+    late = threading.Event()
+    # its errors go to a file: a pipe nobody reads meanwhile would fill up and stop it
+    with tempfile.TemporaryFile() as errors, \
+            subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors) as proc:
+        def stop() -> None:
+            late.set()
+            proc.kill()
+
+        timer = threading.Timer(DECODE_TIMEOUT_S, stop)
+        timer.daemon = True
+        timer.start()
+        try:
+            while piece := proc.stdout.read(_PIECE):
+                pieces.append(piece)
+            proc.wait()
+        except BaseException:
+            proc.kill()
+            raise
+        finally:
+            timer.cancel()
+        if late.is_set():
+            raise subprocess.TimeoutExpired(argv, DECODE_TIMEOUT_S)
+        if proc.returncode != 0:
+            errors.seek(0)
+            raise subprocess.CalledProcessError(proc.returncode, argv, stderr=errors.read())
+    size = sum(map(len, pieces))
+    if size >= limit * SR * 4:  # float32 mono
         raise ValueError(f"the audio is longer than {MAX_AUDIO_HOURS} hours; split the book into parts")
-    return np.frombuffer(raw, dtype=np.float32).copy()
+    # each piece is let go of once it is copied: the whole book is never in memory twice
+    audio, at = np.empty(size // 4, dtype=np.float32), 0
+    for k, piece in enumerate(pieces):
+        part = np.frombuffer(piece, dtype=np.float32)
+        audio[at:at + len(part)] = part
+        at += len(part)
+        pieces[k] = piece = part = None
+    return audio
 
 
 def transcribe(models: Models, audio: np.ndarray, lang: str, progress: Progress):

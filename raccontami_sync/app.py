@@ -89,10 +89,10 @@ if HEADLESS:  # nothing with a window is even loaded
 else:
     from . import desktopwindow, serverwindow, tray  # noqa: E402
 from .disk import full_as  # noqa: E402
-from .gate import Gate  # noqa: E402
+from .gate import Gate, Guesses  # noqa: E402
 from .groups import Groups, TooMany, valid as valid_groups  # noqa: E402
 from .jobform import read_job_form  # noqa: E402
-from .uploads import UploadError, Uploads  # noqa: E402
+from .uploads import PIECE_LIMIT, PIECE_TOO_LARGE, UploadError, Uploads, audio_suffix  # noqa: E402
 from .jsonfile import read_json, write_json  # noqa: E402
 from .library import Library, LibraryError, folder as library_folder  # noqa: E402
 from .notes import MAX_BYTES as MAX_NOTES_BODY, Notes, TooLarge, valid as valid_notes  # noqa: E402
@@ -107,7 +107,11 @@ DELETED = "deleted"  # empty file in a job folder: the phone deleted this story
 
 
 def log(msg: str) -> None:
-    """One readable line in the server window and in server.log."""
+    """One readable line in the server window and in server.log. Without tokens: logs get shared when asking for help.
+    And one line only, without what a console would obey: names come from phones, and errors from anywhere."""
+    msg = "".join(c if c.isprintable() else " " for c in msg)
+    if "readers" in globals():  # not yet while the server is starting
+        msg = readers.hide(msg)
     now = time.localtime()
     line = time.strftime("%H:%M:%S", now) + "  " + msg
     if desktopwindow.current:  # the real window of a server without a console, as well as the lines below
@@ -381,6 +385,10 @@ def _recovered_status(d: Path):
 def _load_existing():
     loaded = []
     for d in JOBS.iterdir():
+        if d.name.startswith("upload-") and d.is_file():  # an audiobook that was arriving when the server stopped (_create_job)
+            with contextlib.suppress(OSError):
+                d.unlink()
+            continue
         if (d / DELETED).exists():  # deleted on the phone while it was running, and the server stopped first
             shutil.rmtree(d, ignore_errors=True)
             log(f"  job {d.name[:8]}: deleted on the phone before the last stop; removed")
@@ -469,7 +477,7 @@ def _worker():
                 res = pipeline.run(models, audio, meta["tokens"], meta["lang"],
                                    progress=lambda s, f: j.set_progress(s, f),
                                    transcript_cache=j.dir / "transcript.json", silent=meta.get("silent") or ())
-                (j.dir / "result.json").write_text(json.dumps(res.to_json(), ensure_ascii=False), encoding="utf-8")
+                write_json(j.dir / "result.json", res.to_json())
                 j.state, j.stage, j.progress = "done", "done", 1.0
                 log(f"{j.label()}: done in {hm(time.monotonic() - j.started)} "
                     f"({res.stats.get('matchedPct')} % of the words found in the audio)")
@@ -516,7 +524,7 @@ def _narration_worker():
                                   note=lambda msg, j=j: log(f"{j.label()}: {msg}"))
                 if j.cancelled:
                     raise InterruptedError("cancelled")
-                (j.dir / "result.json").write_text(json.dumps(res.to_json(), ensure_ascii=False), encoding="utf-8")
+                write_json(j.dir / "result.json", res.to_json())
                 j.state, j.stage, j.progress, j.partial = "done", "done", 1.0, None
                 j.hold, j.held_by = False, None  # it ended before the hold took effect
                 log(f"{j.label()}: done, {hm(res.duration)} of audio in {hm(time.monotonic() - j.started)}"
@@ -728,7 +736,7 @@ uploads = Uploads(DATA / "uploads", MAX_UPLOAD)  # audiobooks sent in pieces (up
 UPLOAD_MAX_AGE_S = 7 * 24 * 3600  # an upload never finished is deleted after a week
 MAX_BODY = 64 * 1024 ** 2  # everything else, the text of a long book included
 app.add_middleware(Gate, token=lambda given: readers.who(given) is not None, open_paths=OPEN_PATHS, default_limit=MAX_BODY,
-                   limits={"/v1/jobs": MAX_UPLOAD, "/v1/notes/": MAX_NOTES_BODY})
+                   limits={"/v1/jobs": MAX_UPLOAD, "/v1/notes/": MAX_NOTES_BODY}, guesses=Guesses(log=log))
 
 
 @app.get("/v1/hello", tags=["Connect"], summary="Is this a Lùccica server?", responses=apidoc.answers(apidoc.Hello))
@@ -776,6 +784,18 @@ def _outdated(j: JobState) -> bool:
         return True
 
 
+def _ready(value) -> JSONResponse:
+    """[value] as the answer FastAPI would make of it, already written out, in the route's own thread. FastAPI walks through a
+    value before it writes it, for the kinds JSON does not have, and does so in the loop that serves everybody: a list of every
+    book would keep all the others waiting. For what is large, or asked for all the time, and is JSON as it is."""
+    return JSONResponse(value)
+
+
+def _json_file(file: Path) -> Response:
+    """A JSON file the server wrote, as it is on the drive: a long book's word times are megabytes, which nobody here has to read."""
+    return Response(file.read_bytes(), media_type="application/json")
+
+
 @app.post("/v1/jobs", dependencies=[Depends(auth)], tags=["Sync an audiobook"], summary="Send an audiobook and its text",
           openapi_extra=apidoc.body(apidoc.SyncUpload, "multipart/form-data"),
           responses=apidoc.answers(apidoc.Job, {400: "meta does not fit, or the server does not have the language"}))
@@ -805,8 +825,9 @@ def _sync_meta(m, what: str = "meta") -> tuple[str, list[str], list[int]]:
     where they came: the form's meta field or the body."""
     try:
         lang, tokens = m["lang"], m["tokens"]
-        assert isinstance(tokens, list) and tokens
+        assert isinstance(lang, str) and isinstance(tokens, list) and tokens
         assert all(isinstance(t, str) for t in tokens)
+        "".join(tokens).encode("utf-8")  # half of a character pair could not be written down
     except Exception:
         raise HTTPException(status_code=400, detail=f"{what} must be JSON with lang and a non-empty tokens list")
     try:
@@ -825,19 +846,32 @@ def _create_job(audio: UploadFile, meta: str, reader: Reader | None = None):
         raise HTTPException(status_code=400, detail="meta must be JSON with lang and a non-empty tokens list")
     lang, tokens, silent = _sync_meta(m)
     tmp = JOBS / f"upload-{secrets.token_hex(6)}"
-    h = hashlib.sha256()
-    with open(tmp, "wb") as f:
-        while chunk := audio.file.read(1 << 20):
-            h.update(chunk)
-            f.write(chunk)
-    suffix = Path(audio.filename or "audio.mp3").suffix.lower() or ".mp3"
-    return _job_from_file(tmp, h, suffix, m, lang, tokens, silent, reader)
+    try:
+        h = hashlib.sha256()
+        with open(tmp, "wb") as f:
+            while chunk := audio.file.read(1 << 20):
+                h.update(chunk)
+                f.write(chunk)
+        with _creating:
+            return _job_from_file(tmp, h, audio_suffix(audio.filename or ""), m, lang, tokens, silent, reader)
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)  # still there only when it could not become a job: a full drive, for one
+
+
+# a job is looked for and made as one: the same book sent twice at once (a phone that gave up waiting and tries again) would
+# otherwise find the first one's folder half made, and delete it with the audio in it
+_creating = threading.Lock()
+_finishing = threading.Lock()  # the same for an upload, which takes longer: its bytes are read first. Taken before _creating
+_made_from: dict[str, str] = {}  # upload -> the job it became, for a phone that did not get the answer; the last ones
+MADE_KEPT = 200
 
 
 def _job_from_file(tmp: Path, h, suffix: str, m: dict, lang: str, tokens: list[str], silent: list[int],
                    reader: Reader | None = None):
     """A sync job from a received audiobook at [tmp], whose bytes [h] has hashed. The id is the hash of
-    the audio and the words, so the same book sent again, in one request or in pieces, is the same job."""
+    the audio and the words, so the same book sent again, in one request or in pieces, is the same job.
+    The caller holds _creating."""
     h.update(retext.words_key(lang, tokens, silent))
     job_id = h.hexdigest()[:20]
 
@@ -904,8 +938,12 @@ def upload_status(upload_id: str):
                                          400: "The piece goes past the end", 413: "The piece is too large",
                                          507: "The drive is full: free space, then send this piece again"}))
 async def upload_piece(upload_id: str, offset: int, request: Request):
+    piece = bytearray()
     try:
-        piece = await request.body()
+        async for part in request.stream():
+            piece += part
+            if len(piece) > PIECE_LIMIT:  # not after all of it is in memory
+                raise _upload_error(UploadError(413, PIECE_TOO_LARGE))
     except ClientDisconnect:
         return _hung_up()
     try:
@@ -920,18 +958,24 @@ async def upload_piece(upload_id: str, offset: int, request: Request):
                                                 404: "The server does not know the upload", 409: "Not every byte has arrived yet"}))
 def job_from_upload(upload_id: str, body: dict = Body(...), reader: Asking = None):
     lang, tokens, silent = _sync_meta(body)
-    try:
-        part = uploads.complete_file(upload_id)
-        suffix = uploads.suffix(upload_id)
-    except UploadError as e:
-        raise _upload_error(e)
-    h = hashlib.sha256()
-    with open(part, "rb") as f:
-        while chunk := f.read(1 << 20):
-            h.update(chunk)
-    view = _job_from_file(part, h, suffix, body, lang, tokens, silent, reader)
-    uploads.remove(upload_id)  # the file has moved into the job (or was dropped as already there)
-    return view
+    with _finishing:
+        made = _job_of(_made_from.get(upload_id, ""), reader)
+        if made is not None and made.state != "failed" and retext.same_text(made.dir, lang, tokens, silent):
+            return made.view()  # asked again: the answer was lost on the way
+        try:
+            part = uploads.complete_file(upload_id)
+            suffix = uploads.suffix(upload_id)
+        except UploadError as e:
+            raise _upload_error(e)
+        with open(part, "rb") as f:
+            h = hashlib.file_digest(f, "sha256")
+        with _creating:
+            view = _job_from_file(part, h, suffix, body, lang, tokens, silent, reader)
+        uploads.remove(upload_id)  # the file has moved into the job (or was dropped as already there)
+        _made_from[upload_id] = view["id"]
+        while len(_made_from) > MADE_KEPT:
+            del _made_from[next(iter(_made_from))]
+        return view
 
 
 @app.post("/v1/jobs/{job_id}/retext", dependencies=[Depends(auth)], tags=["Jobs"], summary="Sync the same audiobook with new text",
@@ -951,6 +995,12 @@ def retext_job(job_id: str, body: dict = Body(...), reader: Asking = None):
             and retext.same_text(source.dir, lang, tokens, silent):
         return source.view()
 
+    with _creating:
+        return _retext(source, body, lang, tokens, silent, reader)
+
+
+def _retext(source: JobState, body: dict, lang: str, tokens: list[str], silent: list[int], reader: Reader | None) -> dict:
+    """The new job of retext_job(). The caller holds _creating."""
     new_id = retext.job_id(source.dir, lang, tokens, silent)
     if new_id in jobs and jobs[new_id].state != "failed" and not _outdated(jobs[new_id]):
         _label(jobs[new_id], body, reader)
@@ -969,7 +1019,7 @@ def retext_job(job_id: str, body: dict = Body(...), reader: Asking = None):
     j.save()
     jobs[new_id] = j
     work.put(new_id)
-    log(f"{j.label()}: new text for the audio of sync {job_id[:8]}, {LANG_NAMES.get(lang, lang)}, {len(tokens):,} words, "
+    log(f"{j.label()}: new text for the audio of sync {source.id[:8]}, {LANG_NAMES.get(lang, lang)}, {len(tokens):,} words, "
         f"{audio.stat().st_size / 1e6:.0f} MB of audio already here; queued")
     return j.view()
 
@@ -980,7 +1030,7 @@ def retext_job(job_id: str, body: dict = Body(...), reader: Asking = None):
 def create_narration(body: dict = Body(...), reader: Asking = None):
     try:
         lang, tokens, paragraphs = body["lang"], body["tokens"], body["paragraphs"]
-        assert isinstance(tokens, list) and tokens and all(isinstance(t, str) for t in tokens)
+        assert isinstance(lang, str) and isinstance(tokens, list) and tokens and all(isinstance(t, str) for t in tokens)
         assert isinstance(paragraphs, list) and all(isinstance(p, int) for p in paragraphs)
         # the first word to read: what is before it (title page, index) is in the text but not narrated
         start = body.get("start", 0)
@@ -1001,6 +1051,8 @@ def create_narration(body: dict = Body(...), reader: Asking = None):
         voice_id = body.get("voice", "")  # who reads it, instead of the language's default
         assert isinstance(voice_id, str) and len(voice_id) <= 60
         voice_id = voiceshelf.canonical_id(voice_id)
+        for words in (tokens, (name for _at, name in narrators), cast, cast.values(), (voice_id,)):
+            "".join(words).encode("utf-8")  # half of a character pair could not be written down
     except Exception:
         raise HTTPException(status_code=400, detail="body must be JSON with lang, a non-empty tokens list, paragraphs, "
                                                     "and optional start, silent, narrators, cast and voice")
@@ -1854,7 +1906,7 @@ def _add_language(code: str, description: str) -> None:
             ADDING.update(step="narrator")
             log(f"adding {lang['name']}: making its narrator (a few minutes on the graphics card)")
             done = subprocess.run([narrate._voice_python("voxcpm2"), str(paths.REPO / "tools" / "make_narrator.py"), code,
-                                   str(narrator), "--description", description or languages.NARRATOR],
+                                   str(narrator), f"--description={description or languages.NARRATOR}"],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8",
                                   env=narrate.voice_environ(os.environ, "voxcpm2"))
             if done.returncode != 0:
@@ -1944,7 +1996,7 @@ def list_jobs(reader: Asking = None):
                             "continue": unfinished.can_continue(j.dir, status) and not _why_not_continue(j, reader),
                             "delete": unfinished.can_delete(status)}})
     order = {"running": 0, "queued": 1, unfinished.HELD: 2, "failed": 3, "done": 4}
-    return sorted(out, key=lambda v: order.get(v["state"], 5))
+    return _ready(sorted(out, key=lambda v: order.get(v["state"], 5)))
 
 
 @app.get("/v1/books", dependencies=[Depends(auth)], tags=["Server page"], summary="The books kept on this computer, and the space each takes",
@@ -1956,7 +2008,12 @@ def list_books(reader: Asking = None):
     kept = reader.library if reader else library
     done = [(j.id, j.kind, _facts(j, reader), j.dir) for j in list(jobs.values()) if j.state == "done" and _job_of(j.id, reader)]
     found = books.shelf(kept.folders() if kept else [], done)
-    return {"books": found, "bytes": sum(b["bytes"] for b in found)}
+    return _ready({"books": found, "bytes": sum(b["bytes"] for b in found)})
+
+
+# what the page may load and ask: itself, this server, and the one file on GitHub its "Check for a newer version" reads
+PAGE_POLICY = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; "
+               f"connect-src 'self' {LATEST}; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
 
 @app.get("/", include_in_schema=False)
@@ -1966,7 +2023,7 @@ def page():
     from fastapi.responses import FileResponse
 
     return FileResponse(Path(__file__).with_name("page.html"), media_type="text/html; charset=utf-8",
-                        headers={"Cache-Control": "no-cache", "Content-Security-Policy": "frame-ancestors 'none'"})
+                        headers={"Cache-Control": "no-cache", "Content-Security-Policy": PAGE_POLICY})
 
 
 @app.get("/v1/jobs/{job_id}", dependencies=[Depends(auth)], tags=["Jobs"], summary="Follow a job",
@@ -1986,7 +2043,7 @@ positions = Positions(DATA / "positions.json")
 @app.get("/v1/positions", dependencies=[Depends(auth)], tags=["Reading positions"], summary="Where the reader is in every book",
          responses=apidoc.answers(apidoc.Positions))
 def all_positions(reader: Reader = Depends(auth)):
-    return {"books": reader.positions.all()}
+    return _ready({"books": reader.positions.all()})
 
 
 @app.get("/v1/positions/{key}", dependencies=[Depends(auth)], tags=["Reading positions"], summary="Where the reader is in a book",
@@ -2022,7 +2079,7 @@ def _book_key(key: str) -> None:
          responses=apidoc.answers(apidoc.NotesList))
 def list_notes(reader: Reader = Depends(auth)):
     """The books the server keeps notes or delete marks of, the last changed first."""
-    return {"books": reader.notes.all()}
+    return _ready({"books": reader.notes.all()})
 
 
 @app.get("/v1/notes/{key}", dependencies=[Depends(auth)], tags=["Notes"], summary="One book's notes",
@@ -2032,7 +2089,7 @@ def get_notes(key: str, reader: Reader = Depends(auth)):
     found = reader.notes.get(key)
     if found is None:
         raise HTTPException(status_code=404, detail="no notes for this book")
-    return found
+    return _ready(found)
 
 
 @app.put("/v1/notes/{key}", dependencies=[Depends(auth)], tags=["Notes"], summary="Send a book's notes and take the merged ones",
@@ -2047,7 +2104,7 @@ def put_notes(key: str, body: dict = Body(...), reader: Reader = Depends(auth)):
                                                     "lang; the key is the book's hash")
     try:
         with full_as(HTTPException):
-            return reader.notes.put(key, *given)
+            return _ready(reader.notes.put(key, *given))
     except TooLarge:
         raise HTTPException(status_code=400, detail="This book has more notes than the server keeps.")
 
@@ -2071,7 +2128,7 @@ groups = Groups(DATA / "groups.json")
 @app.get("/v1/groups", dependencies=[Depends(auth)], tags=["Book groups"], summary="The groups on the shelf",
          responses=apidoc.answers(apidoc.BookGroups))
 def get_groups(reader: Reader = Depends(auth)):
-    return reader.groups.get()
+    return _ready(reader.groups.get())
 
 
 @app.put("/v1/groups", dependencies=[Depends(auth)], tags=["Book groups"], summary="Send the groups and take the merged ones",
@@ -2085,7 +2142,7 @@ def put_groups(body: dict = Body(...), reader: Reader = Depends(auth)):
         raise HTTPException(status_code=400, detail="body must be JSON with groups and deleted")
     try:
         with full_as(HTTPException):
-            return reader.groups.put(*given)
+            return _ready(reader.groups.put(*given))
     except TooMany:
         raise HTTPException(status_code=400, detail="There are more groups than the server keeps.")
 
@@ -2119,8 +2176,8 @@ def _library_error(_request, e: LibraryError):
     return JSONResponse({"detail": str(e), **e.extra}, status_code=e.status)
 
 
-def _with_position(story: dict, reader: Reader) -> dict:
-    position = reader.positions.get(story["textKey"])
+def _with_position(story: dict, positions: Positions) -> dict:
+    position = positions.get(story["textKey"])
     return {**story, "position": position} if position else story
 
 
@@ -2140,15 +2197,15 @@ def _job_audio(job_id: str, reader: Reader) -> Path:
 @app.get("/v1/library", dependencies=[Depends(auth)], tags=["Library"], summary="Every story the server keeps",
          responses=apidoc.answers(apidoc.Shelf, {404: "This server keeps no library"}))
 def list_library(kept: Library = Depends(_library), reader: Reader = Depends(auth)):
-    size = kept.summary()
-    return {"stories": [_with_position(s, reader) for s in kept.stories()], "gone": kept.marks(),
-            "bytes": size["bytes"], "freeBytes": size["freeBytes"]}
+    size, places = kept.summary(), reader.positions  # asked once: each time it is looked up whether the reader is still one
+    return _ready({"stories": [_with_position(s, places) for s in kept.stories()], "gone": kept.marks(),
+                   "bytes": size["bytes"], "freeBytes": size["freeBytes"]})
 
 
 @app.get("/v1/library/{story_id}", dependencies=[Depends(auth)], tags=["Library"], summary="One story's manifest",
          responses=apidoc.answers(apidoc.StoryWithPosition, {404: "Unknown story", 410: "Deleted: `gone` has the mark"}))
 def get_story(story_id: str, kept: Library = Depends(_library), reader: Reader = Depends(auth)):
-    return _with_position(kept.get(story_id), reader)
+    return _with_position(kept.get(story_id), reader.positions)
 
 
 @app.put("/v1/library/{story_id}", dependencies=[Depends(auth)], tags=["Library"], summary="Keep a story, or its newest change",
@@ -2190,7 +2247,7 @@ def attach_file(story_id: str, sha256: str, body: dict = Body(...), kept: Librar
         part = uploads.complete_file(upload)
     except UploadError as e:
         if e.status == 404 and kept.has(story_id, sha256):  # asked again: the answer was lost on the way
-            return kept.attach(story_id, sha256, Path(upload))
+            return kept.attach(story_id, sha256, None)  # never a path made from what was sent
         raise _upload_error(e)
     try:
         stored = kept.attach(story_id, sha256, part)
@@ -2312,10 +2369,11 @@ def list_models():
 def model_file(name: str):
     from fastapi.responses import FileResponse
 
-    f = (MODEL_DIR / name).resolve()
-    if f.parent != MODEL_DIR.resolve() or not f.is_file() or not name.endswith((".int8.onnx", ".vocab.json")):
+    # looked up among the files there are. No path is made from what was sent: on Windows, only asking whether
+    # \\another-computer\x is there signs in to that computer with this one's user
+    if name not in list_models():
         raise HTTPException(status_code=404, detail="no such model file")
-    return FileResponse(f, media_type="application/octet-stream", filename=name)
+    return FileResponse(MODEL_DIR / name, media_type="application/octet-stream", filename=name)
 
 
 @app.get("/v1/jobs/{job_id}/result", dependencies=[Depends(auth)], tags=["Jobs"], summary="Get the sync file, or a part's",
@@ -2328,7 +2386,7 @@ def job_result(job_id: str, part: int = 0, reader: Asking = None):
         f = j.dir / f"partial-{part}.json"
         if not f.exists():
             raise HTTPException(status_code=404, detail="no such part (a newer one may be out)")
-        return json.loads(f.read_text(encoding="utf-8"))
+        return _json_file(f)
     if j.state != "done":
         raise HTTPException(status_code=409, detail=f"job is {j.state}")
-    return json.loads((j.dir / "result.json").read_text(encoding="utf-8"))
+    return _json_file(j.dir / "result.json")

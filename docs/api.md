@@ -30,6 +30,9 @@ Errors are `{"detail": "<text>"}`. The app shows:
 
 - `401` as "The server refused the token", any other status as "Server error <status>: <detail>" (so also `403`, for what
   only the [first reader](#readers) may do: of what the app uses, continuing a job that the first reader put on hold);
+- `429` the same way: more than 30 different wrong tokens came from one address, and it may try another one every 2
+  seconds (`Retry-After`). No token, the same wrong token again, and a token that was right from that address before never
+  count or wait, so an app with an old token still gets `401`;
 - for file downloads (`/audio`, `/v1/models/…`), its own text with the status;
 - nothing for a `404` from `GET /v1/positions/…`.
 
@@ -185,7 +188,8 @@ the block aloud, that stretch is an `audioGaps` entry when it is long enough.
   (nothing of the piece is kept, so `received` stays as it was: send the same piece again once there is space).
 - `GET /v1/uploads/{id}` → `{"id", "size", "received"}`. `404`: unknown, or deleted after a week unfinished.
 - `POST /v1/uploads/{id}/job` with the same JSON as `meta` → the job, with the same id `POST /v1/jobs` gives. `409`
-  until every byte has arrived. The upload is then gone.
+  until every byte has arrived. The upload is then gone; the same request again (the answer was lost) returns the same job
+  until the server restarts.
 
 **New text, same audio:** `POST /v1/jobs/{id}/retext` with the same fields as `meta` → a new sync job with the
 audio and transcript of job `{id}`. The very words job `{id}` was made with, and the same `silent`, return job `{id}`

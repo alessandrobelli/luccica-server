@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import io
 import json
 import os
 import re
@@ -40,6 +41,7 @@ MAX_PICTURES = 200 * 1024 ** 2  # a book's pictures, as one ZIP archive
 MAX_PICTURES_JSON = 10 * 1024 ** 2  # the list inside it
 MAX_PICTURES_UNCOMPRESSED = 300 * 1024 ** 2
 MAX_PICTURES_COUNT = 2000  # image files, beside the list
+MAX_PICTURES_LIST = 4 * 1024 ** 2  # the archive's own list of its files: 2000 of them take a small part of it
 PICTURES_JSON = "pictures.json"
 MAX_NAME = 60
 KINDS = ("audiobook", "narration", "text")
@@ -129,13 +131,15 @@ class Library:
 
     # ---- changing
 
-    def attach(self, story_id: str, sha256: str, source: Path) -> dict:
+    def attach(self, story_id: str, sha256: str, source: Path | None) -> dict:
         """Takes the file at [source] into the story, if its bytes have the hash [sha256]. [source] stays. A file
-        the story has under that name but with other bytes (a power cut) is replaced, when [source] is there."""
+        the story has under that name but with other bytes (a power cut) is replaced, when [source] is there.
+        None: there is no source any more, and the story has the file or not."""
         path = self._path(story_id, sha256)
         with _disk():
-            if not path.is_file() or (source.is_file() and _hash(path) != sha256):
-                if not source.is_file():
+            there = source is not None and source.is_file()
+            if not path.is_file() or (there and _hash(path) != sha256):
+                if not there:
                     raise LibraryError(404, "The server does not have this file: send it.")
                 if _hash(source) != sha256:
                     raise LibraryError(422, "The file did not arrive as it was sent: send it again.")
@@ -153,8 +157,23 @@ class Library:
             return {"sha256": sha256, "bytes": path.stat().st_size}
 
     def put(self, story_id: str, body) -> dict:
-        """Keeps the manifest if it is newer than the one known and every file it names is here."""
-        story = _checked(story_id, body)
+        """Keeps the manifest if it is newer than the one known and every file it names is here. What is in its files is
+        checked while nobody waits for the library (large pictures take seconds); then the manifest is looked at again,
+        since another one may have come meanwhile."""
+        given, sound = _checked(story_id, body), set()
+        while True:
+            answer = self._put(story_id, dict(given), sound)
+            if "check" not in answer:
+                return answer
+            what, sha256 = answer["check"]
+            if what == "code":
+                self._check_code(story_id, sha256)
+            else:
+                self._check_pictures(story_id, sha256, given["textKey"])
+            sound.add((what, sha256))
+
+    def _put(self, story_id: str, story: dict, sound: set) -> dict:
+        """put(), or {"check": (name, sha256)} for a file that has to be checked first and is not in [sound]."""
         with self.lock:
             mark, known = self._gone.get(story_id), self._stories.get(story_id)
             sent = story["updatedAt"]
@@ -172,14 +191,15 @@ class Library:
             if lacking := self._lacking(story_id, story["files"]):  # also of the same one again: a file may be damaged by now
                 raise _not_here(lacking)
             code = story["files"].get("code")
-            if code and code["sha256"] != (known["files"].get("code", {}).get("sha256") if known else None):
-                self._check_code(story_id, code["sha256"])
+            if code and ("code", code["sha256"]) not in sound \
+                    and code["sha256"] != (known["files"].get("code", {}).get("sha256") if known else None):
+                return {"check": ("code", code["sha256"])}
             pictures = story["files"].get("pictures")
-            if pictures and (
+            if pictures and ("pictures", pictures["sha256"]) not in sound and (
                 pictures["sha256"] != (known["files"].get("pictures", {}).get("sha256") if known else None)
                 or (known is not None and known["textKey"] != story["textKey"])
             ):
-                self._check_pictures(story_id, pictures["sha256"], story["textKey"])
+                return {"check": ("pictures", pictures["sha256"])}
             if known == story:  # its answer was lost on the way
                 return {"kept": "yours", "story": known}
             with _disk():
@@ -308,11 +328,25 @@ def _too_deep(value, limit: int) -> bool:
     return False
 
 
+class _InSmallReads(io.BufferedReader):
+    """An archive that is never read in one large piece. Python reads a ZIP file's own list of its files whole, however
+    long the file says it is, and makes an object of every line: 200 MB of nothing but that list would take gigabytes of
+    memory and minutes of the processor before the first file could be counted. The files in it are read 1 MB at a time."""
+
+    def read(self, size: int = -1) -> bytes:
+        if size is not None and 0 <= size <= MAX_PICTURES_LIST:
+            return super().read(size)
+        rest = super().read(MAX_PICTURES_LIST + 1)  # asked for all there is, or more than there should be
+        if len(rest) > MAX_PICTURES_LIST:
+            raise zipfile.BadZipFile("its list of files is too long")
+        return rest
+
+
 def _pictures_fault(path: Path, text_key: str) -> str | None:
     """Why the file at [path] is not a book's pictures, in words; None when it is."""
     unreadable = "it is not a ZIP file that can be read"
     try:
-        with zipfile.ZipFile(path) as archive:
+        with _InSmallReads(io.FileIO(path)) as file, zipfile.ZipFile(file) as archive:
             return _archive_fault(archive, text_key)
     except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, ValueError):  # RuntimeError: a password, among others
         return unreadable

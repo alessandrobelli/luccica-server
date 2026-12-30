@@ -446,7 +446,7 @@ class LabelsTest(unittest.TestCase):
         self.assertEqual((True, False, True), ("somebody" in first, "somebody" in other, "Retry" in other))
 
     def test_no_other_page_can_frame_the_servers(self):
-        self.assertEqual("frame-ancestors 'none'", self.out["page"])
+        self.assertIn("frame-ancestors 'none'", self.out["page"])
 
 
 if __name__ == "__main__":

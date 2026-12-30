@@ -61,7 +61,7 @@ d.mkdir(parents=True)
 j = app.JobState("oldjob", "sync")
 j.state = "done"
 app.jobs["oldjob"] = j
-print("RESULT " + json.dumps({"served": app.job_result("oldjob"), "kept": json.loads((d / "result.json").read_text(encoding="utf-8"))}))
+print("RESULT " + json.dumps({"served": json.loads(app.job_result("oldjob").body), "kept": json.loads((d / "result.json").read_text(encoding="utf-8"))}))
 """
 
 APP_MISSING = [name for name in ("fastapi", "torch", "whisper") if importlib.util.find_spec(name) is None]

@@ -184,7 +184,9 @@ def write_label(job: Path, title, device, sender: str | None = None, known: dict
 
     "title" and "device" at the top are for the person who runs the server: the first reader's, else those of who sent
     it first."""
-    label = {k: v.strip()[:200] for k, v in (("title", title), ("device", device)) if isinstance(v, str) and v.strip()}
+    # half of a character pair cannot be written: it becomes a "?"
+    label = {k: v.strip()[:200].encode("utf-8", "replace").decode("utf-8") for k, v in (("title", title), ("device", device))
+             if isinstance(v, str) and v.strip()}
     by = labels(job) if known is None else known
     if label:
         by = {**by, sender or FIRST: label}

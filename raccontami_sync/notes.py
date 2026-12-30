@@ -13,6 +13,7 @@ empty, erase nothing. Only a mark deletes a note, unless the note was changed af
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import time
@@ -30,6 +31,7 @@ MAX_TEXT = 20_000  # a quote, or what the reader wrote
 MAX_NOTES = 10_000  # per book
 MAX_DELETED = 20_000  # per book
 MAX_BYTES = 16 * 1024 ** 2  # a book's file
+SETTLED = 2_000_000_000  # nanoseconds: two changes closer than a drive's clock can tell apart look like one
 
 
 class TooLarge(Exception):
@@ -41,13 +43,24 @@ class Notes:
         self.folder = folder
         self.clock = clock  # the server's time, in milliseconds since 1970
         self.lock = threading.Lock()
+        self._listed: dict[str, tuple[tuple[int, int], dict | None]] = {}  # key -> its file's time and size, its line in all()
 
     def all(self) -> list[dict]:
-        """The books that have notes or marks, the last changed first."""
+        """The books that have notes or marks, the last changed first. A book is read again only when its file has changed."""
         with self.lock:
-            found = [self._read(f.stem) for f in self.folder.glob("*.json") if KEY.fullmatch(f.stem)]
-        books = [{"key": b["key"], "title": b["title"], "lang": b["lang"], "count": len(b["notes"]), "updatedAt": b["updatedAt"]}
-                 for b in found if b is not None]
+            try:
+                with os.scandir(self.folder) as entries:
+                    files = [(e.name[:-5], e.stat()) for e in entries if e.name.endswith(".json") and KEY.fullmatch(e.name[:-5])]
+            except OSError:  # no notes yet
+                files = []
+            now, listed = time.time_ns(), {}
+            for key, s in files:
+                stamp = (s.st_mtime_ns, s.st_size)
+                known = self._listed.get(key)
+                listed[key] = known if known and known[0] == stamp else \
+                    (stamp if now - s.st_mtime_ns > SETTLED else (), _line(self._read(key)))
+            self._listed = listed
+            books = [dict(line) for _stamp, line in listed.values() if line is not None]
         return sorted(books, key=lambda b: (-b["updatedAt"], b["key"]))
 
     def get(self, key: str) -> dict | None:
@@ -63,6 +76,7 @@ class Notes:
             book = merge(known, key, title, lang, notes, deleted, self.clock())
             if book != known:
                 self.folder.mkdir(parents=True, exist_ok=True)
+                self._listed.pop(key, None)
                 write_json(self._file(key), book)
             return book
 
@@ -71,6 +85,7 @@ class Notes:
         if not KEY.fullmatch(key):
             return False
         with self.lock:
+            self._listed.pop(key, None)
             try:
                 self._file(key).unlink()
             except FileNotFoundError:
@@ -91,6 +106,12 @@ class Notes:
             return None
         title, lang, notes, deleted = checked
         return {"key": key, "title": title, "lang": lang, "updatedAt": updated, "notes": notes, "deleted": deleted}
+
+
+def _line(book: dict | None) -> dict | None:
+    """A book in the list of all."""
+    return None if book is None else {"key": book["key"], "title": book["title"], "lang": book["lang"],
+                                      "count": len(book["notes"]), "updatedAt": book["updatedAt"]}
 
 
 def merge(known: dict | None, key: str, title: str, lang: str, notes: list[dict], deleted: list[dict], now: int) -> dict:

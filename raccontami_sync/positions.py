@@ -21,7 +21,7 @@ from pathlib import Path
 
 from .jsonfile import read_json, write_json
 
-KEY = re.compile(r"^[0-9a-f]{16,64}$")
+KEY = re.compile(r"^[0-9a-f]{16,64}\Z")  # not "$", which lets a line break follow
 MAX_BOOKS = 2000  # the oldest are dropped beyond this
 MAX_DEVICES = 10  # places kept per book; the oldest are dropped beyond this
 MAX_NAME = 60
@@ -57,11 +57,12 @@ class Positions:
                 place = {"token": token, "at": at, "device": device, "name": name}
                 places = sorted([place] + [p for p in places if p is not mine], key=lambda p: p["at"], reverse=True)[:MAX_DEVICES]
                 newest = place if known is None or at > known.get("at", 0) else {k: known[k] for k in place}
-                self.books[key] = {**newest, "places": places}
-                if len(self.books) > MAX_BOOKS:
-                    for old in sorted(self.books, key=lambda k: self.books[k].get("at", 0))[:len(self.books) - MAX_BOOKS]:
-                        del self.books[old]
-                write_json(self.file, self.books)
+                books = {**self.books, key: {**newest, "places": places}}
+                if len(books) > MAX_BOOKS:
+                    for old in sorted(books, key=lambda k: books[k].get("at", 0))[:len(books) - MAX_BOOKS]:
+                        del books[old]
+                write_json(self.file, books)
+                self.books = books  # only once it is written: what cannot be written must not stay in the way of the next ones
             return _with_places(self.books[key])
 
 
@@ -81,5 +82,9 @@ def valid(key: str, body) -> tuple[int, int, str, str] | None:
     if not numbers or token < 0 or at <= 0:
         return None
     if not isinstance(device, str) or not 0 < len(device) <= MAX_NAME or not isinstance(name, str) or len(name) > MAX_NAME:
+        return None
+    try:
+        (device + name).encode("utf-8")
+    except UnicodeEncodeError:  # half of a character pair: it could be neither written nor sent
         return None
     return token, at, device, name
