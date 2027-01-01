@@ -1,5 +1,5 @@
 {
-  "version": "0.8.1",
-  "date": "2026-12-28",
-  "notes": "Stopping the server from its window or from the icon next to the clock now always finishes promptly, even when a phone stays connected or a download stalls. On a book's card on the page you can now tick \"Turn off the PC when this book finishes\" (with a 60-second cancel countdown once nothing else is running), and the server window's taskbar icon is fixed."
+  "version": "0.9.0",
+  "date": "2027-01-01",
+  "notes": "Multiple readers on one server (each with their own token, library, positions, notes and groups), a redesigned web page with quick navigation, light/dark toggle, book and note search and confirmation dialogs, cross-platform GPU/CPU and headless Linux/Docker support, stronger security hardening, and faster polling and audio decoding."
 }
